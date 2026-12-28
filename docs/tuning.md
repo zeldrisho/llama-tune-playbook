@@ -128,7 +128,7 @@ Record the exact calibration setup, raw speeds as summary numbers, and whether t
 
 ## 6. Validate and apply
 
-Run a real task with the candidate and check the answer and relevant tests. Re-run the comparison if the controls drifted. Show the measured benefit, memory cost, and risks, then ask before backing up and changing the live preset. Keep changes minimal and don't copy default values into the INI. Verify environment settings reach the worker via the normal launcher. If using Pi, follow the [llama.cpp integration guide](https://docs.earendil.com/pi/latest/llama-cpp), connect with `/login llama.cpp`, and choose the preset rather than the raw cache entry. Verify the loaded context after starting it normally. Keep an easy rollback to the backup.
+Run a real task with the candidate and check the answer and relevant tests. Re-run the comparison if the controls drifted. Show the measured benefit, memory cost, and risks, then ask before backing up and changing the live preset. Keep changes minimal and don't copy default values into the INI. Verify environment settings reach the worker via the normal launcher. If using Pi, follow the [llama.cpp integration guide](https://docs.earendil.com/pi/latest/llama-cpp), connect with `/login llama.cpp`, and choose the preset rather than the raw cache entry. Verify the loaded context after starting it normally. Keep an easy rollback to the backup. If a candidate passed validation but was not applied, say so in the final report and ask whether to update the live preset (for example, `models.user.ini`). If it was applied but the running server has not picked it up, remind the user to reload it through their normal launcher.
 
 ## 7. Record a profile
 
