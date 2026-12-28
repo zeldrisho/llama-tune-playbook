@@ -25,4 +25,4 @@ Use short headings and fenced blocks for copyable commands. Take options from th
 
 ## Commits and Pull Requests
 
-Use a short, imperative commit summary with a relevant prefix. Explain what changed, why, and what was validated. Keep local paths, preferences, model files, and raw logs out of commits.
+Use the conventional commit and pull request format in [CONTRIBUTING.md](CONTRIBUTING.md). Explain what changed, why, and what was validated. Keep local paths, preferences, model files, and raw logs out of commits.
