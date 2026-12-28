@@ -95,19 +95,54 @@ $client.BaseAddress = [uri] "http://127.0.0.1:$Port/"
 $client.Timeout = [timespan]::FromSeconds($TimeoutSeconds)
 $server = $null
 $state = @{ SharedBaseline = $null; SharedHigh = 0; Loaded = $false }
-$script:KnownWorkerIds = [Collections.Generic.HashSet[int]]::new()
+$workers = [Collections.Generic.Dictionary[int, Diagnostics.Process]]::new()
 $counterPaths = '\Memory\Available MBytes', '\Memory\Page Writes/sec', '\GPU Process Memory(*)\Shared Usage', '\GPU Process Memory(*)\Dedicated Usage'
 # These Windows performance counter names are localized; fail closed if unavailable.
 
+function Get-TestWorkers {
+    if ($null -eq $server -or $server.HasExited) { return }
+    foreach ($child in Get-CimInstance Win32_Process -Filter "ParentProcessId=$($server.Id)") {
+        if ($server.HasExited) { return }
+        if ($child.ExecutablePath -ne $exe -or $null -eq $child.CreationDate) { continue }
+        $id = [int] $child.ProcessId
+        if ($workers.ContainsKey($id)) {
+            if (!$workers[$id].HasExited) {
+                $workers[$id]
+                continue
+            }
+            $workers[$id].Dispose()
+            [void] $workers.Remove($id)
+        }
+        $worker = Get-Process -Id $id -ErrorAction SilentlyContinue
+        if (!$worker) { continue }
+        $retained = $false
+        try {
+            # Open the handle now; cleanup must not resolve a numeric PID again.
+            $null = $worker.SafeHandle
+            $created = $worker.StartTime.ToUniversalTime()
+            # WMI reports creation time at microsecond precision.
+            if (!$worker.HasExited -and !$server.HasExited -and $created -ge $server.StartTime.ToUniversalTime() -and
+                [math]::Abs(($created - $child.CreationDate.ToUniversalTime()).TotalMilliseconds) -lt 1) {
+                $workers.Add($id, $worker)
+                $retained = $true
+                $worker
+            }
+        } catch [InvalidOperationException], [ComponentModel.Win32Exception] {
+            # The worker may exit between the CIM snapshot and opening its handle.
+        } finally {
+            if (!$retained) { $worker.Dispose() }
+        }
+    }
+}
+
 function Measure-Headroom {
     param([switch] $RequireWorkerGpu)
+    $workerIds = @(Get-TestWorkers | Select-Object -ExpandProperty Id)
     # A process unrelated to the benchmark can exit while the wildcard counters are sampled.
     # Ignore its error, but require valid samples for the guards we actually use.
     $stats = (Get-Counter -Counter $counterPaths -ErrorAction SilentlyContinue).CounterSamples
     $available = ($stats | Where-Object { $_.Path -like '*available mbytes' -and $_.Status -in 0,1 } | Select-Object -First 1).CookedValue
     $writes = ($stats | Where-Object { $_.Path -like '*page writes/sec' -and $_.Status -in 0,1 } | Select-Object -First 1).CookedValue
-    $workerIds = @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($server.Id)" | ForEach-Object { [int] $_.ProcessId })
-    foreach ($workerId in $workerIds) { [void] $script:KnownWorkerIds.Add($workerId) }
     $gpu = @($stats | Where-Object { $_.InstanceName -match '^pid_(\d+)_' -and [int] $Matches[1] -in $workerIds })
     $sharedSamples = @($gpu | Where-Object Path -Like '*shared usage')
     $dedicatedSamples = @($gpu | Where-Object Path -Like '*dedicated usage')
@@ -154,6 +189,7 @@ function Invoke-Router([string] $Route, [hashtable] $Body) {
 try {
     $null = Get-Counter -Counter $counterPaths
     $server = Start-Process @start
+    $null = $server.SafeHandle
     $deadline = (Get-Date).AddSeconds(30)
     do {
         if ($server.HasExited -or (Get-Date) -ge $deadline) { throw 'Test router did not open its port; inspect the private logs.' }
@@ -210,42 +246,19 @@ try {
     }
 } finally {
     $client.Dispose()
-    try {
-        $ids = [Collections.Generic.HashSet[int]]::new()
-        if ($null -ne $server) {
-            [void] $ids.Add($server.Id)
-            if (!$server.HasExited) {
-                try { $server.Kill($true) } catch { }
-                try { $server.WaitForExit() } catch { }
+    # Capture any worker not yet sampled, but only while the original router is alive.
+    try { $null = Get-TestWorkers } catch { Write-Warning "Worker discovery during cleanup failed: $($_.Exception.Message)" }
+    foreach ($process in (@($server) + @($workers.Values))) {
+        if ($null -eq $process) { continue }
+        try {
+            if (!$process.HasExited) {
+                $process.Kill()
+                $process.WaitForExit()
             }
+        } catch {
+            if (!$process.HasExited) { Write-Warning "Cleanup failed for test process $($process.Id): $($_.Exception.Message)" }
+        } finally {
+            $process.Dispose()
         }
-        foreach ($workerId in $script:KnownWorkerIds) { [void] $ids.Add($workerId) }
-        $processes = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Select-Object ProcessId, ParentProcessId)
-        $children = @{}
-        foreach ($process in $processes) {
-            $parentId = [int] $process.ParentProcessId
-            if (!$children.ContainsKey($parentId)) { $children[$parentId] = [Collections.Generic.List[int]]::new() }
-            $children[$parentId].Add([int] $process.ProcessId)
-        }
-        $queue = [Collections.Generic.Queue[int]]::new()
-        foreach ($id in $ids) { $queue.Enqueue($id) }
-        $ordered = [Collections.Generic.List[int]]::new()
-        $seen = [Collections.Generic.HashSet[int]]::new()
-        while ($queue.Count -gt 0) {
-            $current = $queue.Dequeue()
-            if (!$seen.Add($current)) { continue }
-            $ordered.Add($current)
-            if ($children.ContainsKey($current)) {
-                foreach ($childId in $children[$current]) { $queue.Enqueue($childId) }
-            }
-        }
-        for ($j = $ordered.Count - 1; $j -ge 0; $j--) {
-            $process = Get-Process -Id $ordered[$j] -ErrorAction SilentlyContinue
-            if ($process) {
-                try { $process.Kill($true) } catch { }
-            }
-        }
-    } catch {
-        Write-Warning "Cleanup warning: $($_.Exception.Message)"
     }
 }

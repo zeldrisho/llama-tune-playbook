@@ -1,3 +1,4 @@
+# Keep legacy private notes out of Git even on existing checkouts.
 /.tuning.local.md
 /bin/
 /logs/
