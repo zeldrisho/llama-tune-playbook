@@ -113,7 +113,13 @@ Use the verified build's preset documentation and `--help` to choose options. In
 
 ## 4. Prepare prompts and measure
 
-Choose the primary metric ahead of time: e.g. cached short-turn wall time for agent work, or long generation throughput for bulk output. Prepare at least three different but comparable plain-text prompts **per** control/candidate pass. Model real work: for a coding workload, use a small public or synthetic project, a reproducible defect, and comparable generated source around it. Put any unique run marker early so the prompts share only a short prefix. Size them near the target (the runner requires at least 80%) with room for output, chat-template overhead, and a follow-up. You can use the installed `llama-tokenize` if available; verify actual token count after the server applies the template. Keep sampling, output budget, reasoning, and background activity consistent. Don't warm up on a measured prompt.
+Choose the primary metric ahead of time: e.g. cached short-turn wall time for agent work, or long generation throughput for bulk output. Prepare at least three different but comparable plain-text prompts **per** control/candidate pass. Model real work: for a coding workload, use a small public or synthetic project, a reproducible defect, and comparable generated source around it. Put any unique run marker early so the prompts share only a short prefix. Size them near the target (the runner requires at least 80%) with room for output, chat-template overhead, and a follow-up. Verify actual token counts after the server applies its chat template. Keep sampling, output budget, reasoning, and background activity consistent. Don't warm up on a measured prompt.
+
+### When to use the bundled executables
+
+- `llama-bench.exe`: screen prefill and decode throughput before spending time on paired server runs. `llama-batched-bench.exe`: screen throughput across parallel sequences. Use the installed build's `--help`; neither measures an agent's cached HTTP turns or checks coding quality.
+- `llama-cli.exe`: sanity-check text generation. `llama-tokenize.exe`: size prompt fixtures. `llama-server.exe`: run the actual cached-chat comparison through the PowerShell runner below.
+- `llama-gguf-split.exe`, `llama-imatrix.exe`, and `llama-quantize.exe` prepare GGUFs; `llama-perplexity.exe` evaluates perplexity, not coding-task success. `llama-mtmd-cli.exe` and `llama-tts.exe` are for multimodal and speech workflows, not this text benchmark.
 
 Use Windows PowerShell 7.4+ (`pwsh.exe`). From WSL, use a checkout on the Windows filesystem and invoke the script by its native path. A symlink to a Windows checkout is fine: from the repo root, `wslpath -w "$(pwd -P)"` resolves the native path instead of a WSL network share. A checkout in the live config directory must not track binaries in `bin/`, live `models.user.ini`, models, or logs.
 
