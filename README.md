@@ -10,7 +10,9 @@ Keep machine-local inputs in `.tuning.local.md` (gitignored): the binary folder,
 
 ## Run an isolated benchmark
 
-Use the [Windows router runner](scripts/Measure-LlamaRouter.ps1) from Windows PowerShell 7.4 or later. From WSL, open `pwsh.exe` and use Windows paths for the binary, preset and prompts (`wslpath -w` converts WSL paths). The script runs on Windows because the server and GPU counters are on Windows; the repository can live on either filesystem.
+Use the [Windows router runner](scripts/Measure-LlamaRouter.ps1) from Windows PowerShell 7.4 or later (`pwsh.exe`). If you work from WSL, keep the checkout on the Windows filesystem (under `/mnt/c`, for example) and run the script from its Windows path. A WSL symlink to that checkout is fine; use `wslpath -w "$(pwd -P)"` from the repo root to get the native path instead of a `\\wsl.localhost\…` path that Windows may treat as remote. Pass Windows paths for the binary directory, preset, and prompts.
+
+If the checkout doubles as your local llama.cpp config directory, keep binaries in `bin/` and your live settings in `models.user.ini`. Both are ignored by Git. The runner copies the chosen preset before testing; it does not change your shortcut or live config.
 
 ```powershell
 .\scripts\Measure-LlamaRouter.ps1 -BinaryDirectory '<binary folder>' `
@@ -19,6 +21,6 @@ Use the [Windows router runner](scripts/Measure-LlamaRouter.ps1) from Windows Po
   -FollowUp 'Give one regression test for your proposed change.'
 ```
 
-Use different, comparable prompts for each cold run. The runner uses a separate loopback port and the local cache only, saves timings and memory samples in a private temp folder, and stops its own router and worker. Run it for each control and candidate; it does not pick or install a winner. Use `-Smoke` for a short launch check, and check the final candidate on a real task. The Windows GPU counters require English counter names; other systems can follow the procedure manually.
+Use different, comparable prompts for each cold run. The runner uses a separate loopback port and the local cache only, saves timings, memory samples, and generated responses (`cold-*.json`, `follow-*.json`) in a private temp folder that it leaves behind, and stops its own router and worker. Responses may contain sensitive prompt content; remove the folder when finished. Run it for each control and candidate; it does not pick or install a winner. Use `-Smoke` with only binary, preset, model, and context to stop after the model loads; check the final candidate on a real task. The Windows GPU counters require English counter names; other systems can follow the procedure manually.
 
 For everyday use with Pi, follow the [Pi llama.cpp guide](https://docs.earendil.com/pi/latest/llama-cpp): connect with `/login llama.cpp` and select the **preset** entry in `/model`, not the raw cache entry. After loading, check the context reported by the router and worker. If a change needs an environment variable, verify it reaches the worker through the way you actually launch the router.

@@ -1,3 +1,8 @@
 /.tuning.local.md
+/bin/
+/logs/
+/models/
+/model-context-presets.ini
+/models.user.ini
 *.gguf
 *.log
