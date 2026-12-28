@@ -40,10 +40,11 @@ Repeat the Contents API call for relevant docs and source at that ref: model imp
 Use the exact Hugging Face repository and pin the revision before downloading. Read the model card, file tree, and issue/discussion follow-ups. API listings can be paginated; follow `Link` headers if the files or discussions you need aren't in the first page.
 
 ```powershell
-$repo = '<owner/model-repository>'
-$hf = "https://huggingface.co/api/models/$repo"
+$modelRepo = '<owner/model-repository>'
+$hf = "https://huggingface.co/api/models/$modelRepo"
 Invoke-RestMethod $hf | Select-Object id,sha,cardData
-Invoke-RestMethod "$hf/tree/main?recursive=true" | Select-Object path,size,type
+$revision = '<full-commit-sha>' # choose the commit to benchmark
+Invoke-RestMethod "$hf/tree/${revision}?recursive=true" | Select-Object path,size,type
 (Invoke-RestMethod "$hf/discussions").discussions | Select-Object num,title,createdAt
 ```
 
@@ -92,14 +93,21 @@ The snippet stops before extraction if a digest is missing or mismatched. For an
 
 ### Get the model
 
-Reuse the exact quant from the default Hugging Face cache. If required files are missing, ask before running llama.cpp's download-only command from the repository root:
+Reuse the exact quant from the pinned snapshot in the default Hugging Face cache. If the files are already there, skip the download and use the cached GGUF directly. If required files are missing, ask before running llama.cpp's download-only command. Use `$bin` from the install step, or set it to the absolute path of the verified existing `bin` directory. Set `$firstFile` to the repository-relative GGUF path from the pinned tree (the first shard for a split model).
 
 ```powershell
-.\bin\llama.exe download -hf '<owner/model-repository>:<quant>' --no-mmproj
+$firstFile = '<repo-relative-gguf-path>'
+$modelPath = @(& (Join-Path $bin 'llama.exe') download -hf $modelRepo -hff $firstFile --no-mmproj)
+if ($LASTEXITCODE -ne 0) { throw 'Model download failed.' }
+$snapshot = '[\\/]snapshots[\\/]' + [regex]::Escape($revision) + '[\\/]'
+if ($modelPath.Count -ne 1 -or $modelPath[0] -notmatch $snapshot) {
+  throw 'The selected file is not in the pinned snapshot. Do not benchmark it.'
+}
+$modelPath[0]
 ```
 
-This prints the cached model path and exits without starting a server. `--no-mmproj` skips the optional vision projector for this text benchmark. Add `--offline` to check the cache without contacting Hugging Face.
+This downloads without starting a server. `-hff` selects the exact file and `--no-mmproj` skips the optional vision projector. Add `--offline` to check the cache without contacting Hugging Face.
 
-`-hf` selects a repo and quant, not a commit. Verify the selected files against the pinned revision, including every required shard. To enforce the revision in a benchmark preset, set `model` to the absolute native path of the first GGUF shard in that cached snapshot.
+This version of `llama.exe download` has no `--revision` flag. Online `-hf` resolves a branch head, so it can fetch a newer snapshot; the check above rejects that path. If the pinned snapshot is unavailable, stop rather than substituting a different revision. Verify every required shard against the pinned tree and set `model` in the benchmark preset to the absolute native path of the GGUF (the first shard for a split model) in that snapshot.
 
 Next, [make isolated presets and measure](tuning.md#3-make-isolated-presets).
