@@ -16,7 +16,7 @@ Run `git diff --check`, check Markdown links, and say what remains unverified wh
 
 ## Documentation Style
 
-Use short headings and copyable commands. Label measured results with the build and hardware; keep community claims separate from local measurements. Use placeholders for local paths. Never commit usernames, secrets, private prompts, raw logs, or model files.
+Use short headings and copyable commands. Label measured results with the build and hardware; keep community claims separate from local measurements. Use placeholders for local paths. Never commit private identifiers (including usernames in local paths), secrets, private prompts, raw logs, or model files. Explicitly authorized public attribution, such as a copyright notice, is allowed.
 
 ## Commits and Pull Requests
 
