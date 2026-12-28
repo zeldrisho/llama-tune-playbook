@@ -1,6 +1,6 @@
 # Windows CUDA example: Qwen4 on an RTX 3060
 
-**2026-12-28 · Provisional 128K result.** CPU share 0.98 reached **30.31 tok/s median** over three 520-token runs, versus **11.65** and **10.59 tok/s** in the unchanged controls. All three recall checks passed, but available RAM fell to **2,504 MiB**, the controls drifted, and a repeat comparison and real coding task are still needed. This is one machine's result, not a portable preset.
+**2026-12-28 · Provisional 128K result.** CPU share 0.98 reached **30.31 tok/s median** over three 520-token runs, versus **11.65** and **10.59 tok/s** in the unchanged controls. All three recall checks passed, but available RAM fell to **2,504 MiB**, the controls drifted, and this result predates the fixed coding quality gate. This is one machine's result, not a portable preset.
 
 ## Environment
 
@@ -105,27 +105,56 @@ The worker logged 1,915.91 and 3,069.99 MiB of allocated cache for the two sizes
 
 Run the [exact candidate preset](candidate.ini) with both pinned shards in the local cache. The control is the same INI with only `moe-cache-cpu-share` removed (default 0). The fitter chose all experts on the CPU, six generation threads and six batch threads, and a 2,030 MiB cache request from 11,253 MiB free VRAM; the allocated cache was 2,028.50 MiB. Keep those settings observable in the logs rather than pinning fitter outputs that were not in the measured preset.
 
-Use three fresh prompts per pass, each about 112K tokens after chat formatting. The synthetic fixture asks for an inventory-sync bug fix from a long code excerpt padded with generated parser adapters, with unique markers near the start and end and enough requested output to reach 520 tokens. Follow up by asking for both markers and a regression test in under 80 tokens. The runner used greedy sampling, thinking off, a 520-token maximum, a 420-second request timeout, and the default RAM and shared-GPU-memory guards. Calibration tracing was unset for validation.
+Use three fresh prompts per pass, each about 112K tokens after chat formatting. The synthetic fixture asks for an inventory-sync bug fix from a long code excerpt padded with generated parser adapters, with unique markers near the start and end and enough requested output to reach 520 tokens. The historical follow-up asked for both markers and a regression test in under 80 tokens. The runner used greedy sampling, thinking off, a 520-token maximum, a 420-second request timeout, and the default RAM and shared-GPU-memory guards. Calibration tracing was unset for validation.
+
+For a new comparison with the fixed quality gate and timed short turns:
 
 ```powershell
 .\scripts\Measure-LlamaRouter.ps1 -BinaryDirectory '<llama-dir>\bin' `
   -Preset '.\profiles\qwen4-rtx-3060\candidate.ini' `
   -Model 'unsloth/Qwen4-35B-A3B-GGUF:Q4_K_M' -MinContext 131072 `
   -PromptFile '<prompt-1.txt>','<prompt-2.txt>','<prompt-3.txt>' `
-  -FollowUp 'List the two ticket markers and one regression test in under 80 tokens.' `
-  -Port 19931 -MaxTokens 520 -TimeoutSeconds 420 -DirectIo
+  -FollowUp 'Write a 20-item review checklist covering the two ticket markers and regression tests.' `
+  -Port 19931 -MaxTokens 520 -ShortMaxTokens 160 -TimeoutSeconds 420 -DirectIo
 ```
 
-The near-full-context candidate changed only CPU share to 0.98. With the same 2,028.50 MiB logged cache and in-graph lookup still off, three fresh ~112K-token prompts each generated 520 tokens. Median decode was 30.31 tok/s (24.71–31.65), median prefill was 838 tok/s, and median cold request time was 154 s. Both markers were recalled in all three cached follow-ups. Dedicated GPU memory peaked at 9,313 MiB, shared GPU memory at 1,042 MiB, and available RAM fell to 2,504 MiB. The system page-write counter peaked at 396 writes/s; it does not isolate pagefile writes. The unchanged after-control finished at 10.59 tok/s median (10.51–10.94, three runs of 520 tokens), versus 11.65 tok/s in the preceding control. The controls drifted, but every candidate run beat every control run. Available RAM in the after-control stayed above 17,434 MiB with no sampled system page writes. Repeat the comparison for a precise speedup estimate; a real coding-task check is still pending.
+The near-full-context candidate changed only CPU share to 0.98. With the same 2,028.50 MiB logged cache and in-graph lookup still off, three fresh ~112K-token prompts each generated 520 tokens. Median decode was 30.31 tok/s (24.71–31.65), median prefill was 838 tok/s, and median cold request time was 154 s. Both markers were recalled in all three cached follow-ups. Dedicated GPU memory peaked at 9,313 MiB, shared GPU memory at 1,042 MiB, and available RAM fell to 2,504 MiB. The system page-write counter peaked at 396 writes/s; it does not isolate pagefile writes. The unchanged after-control finished at 10.59 tok/s median (10.51–10.94, three runs of 520 tokens), versus 11.65 tok/s in the preceding control. The controls drifted, but every candidate run beat every control run. Available RAM in the after-control stayed above 17,434 MiB with no sampled system page writes. Repeat the comparison for a precise speedup estimate and apply the fixed coding quality gate.
+
+## Agent-session reference
+
+On this 128K candidate, one Pi session produced 136–159 token turns at 20–26 tok/s and a 767-token turn at 32 tok/s. Prompt processing accounted for about 40% of request time. The worker logged about 2,030 MiB of MoE cache and a 2,892 MiB compute buffer (batch and microbatch 8,192; fit margin 2,048 MiB). These are session observations, not controlled results. They motivate testing short cached wall time and the prefill/cache tradeoff, rather than inferring agent speed from long decode alone.
+
+## Paired 128K follow-up
+
+The control uses the [128K preset](candidate.ini) with CPU share 0.98. Launch every control and candidate with `-DirectIo` to set `LLAMA_MOE_CACHE_DIRECT_IO=1` for the test process; this is not an INI setting. Test `ubatch-size = 2048`, then `fit-target = 1024`, then embedded MTP (`spec-type = draft-mtp`, `spec-draft-n-max = 1` or `2`). Each variant returns to the same control for all other settings; MTP depths are each compared with MTP off, not stacked on the microbatch or fit change. These option names are from b13721's help and [speculative decoding docs](https://github.com/ggml-org/llama.cpp/blob/b13721/docs/speculative.md).
+
+Primary metric: cached short-turn wall time. Keep batch size 8,192, use three fresh ~112K-token synthetic inventory fixtures per pass, and cap cold and cached output at 520 and 160 tokens. Use greedy sampling and no thinking. Require 1,536 MiB available RAM and at most 256 MiB sustained shared-memory growth. Separately compare loaded shared GPU memory against the controls: reject spill already present at load and do not verify a change with unexplained extra shared usage. The fixed quality score and context checks apply to every completed pass.
+
+The first unchanged control stopped on its third run at **1,533 MiB** available RAM. Its two completed cached turns processed 62 new prompt tokens and generated 160 tokens each: **9.50–9.99 s wall**, **3.40–3.51 s prefill** and **6.02–6.41 s generation**. Cold decode was **26.40–30.64 tok/s** over 520 tokens. These two samples validate the timing path but are not a three-run control or a full quality score.
+
+| Pass | Cached wall s, median (range) | Newly processed tokens (`prompt_n`) | Cached prompt / generation s, median | Cold prefill / decode tok/s, median | Quality | Min RAM MiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `ubatch-size = 2048` | 8.29 (7.86–8.91) | 62 | 2.91 / 5.31 | 330 / 31.41 | 0/3 | 3,338 |
+| Unchanged control | 9.83 (9.40–10.05) | 62 | 3.40 / 6.41 | 811 / 31.26 | 0/3 | 3,041 |
+| `fit-target = 1024` | 8.89 (8.70–8.90) | 61–62 | 3.18 / 5.64 | 859 / 32.40 | 0/3 | 3,135 |
+| Unchanged control | 9.64 (9.50–9.66) | 61–62 | 3.44 / 6.03 | 836 / 30.81 | 2/3 | 1,986 |
+| MTP depth 1 | — | — | — | — | — | 1,342 |
+| Unchanged control (incomplete) | 10.01 (one turn) | 62 | 3.56 / 6.38 | 839 / 24.49 | Incomplete | 3,732 |
+| MTP depth 2 | — | — | — | — | — | 1,261 |
+| Unchanged control (incomplete) | 12.84 (10.28–15.40; two turns) | 62–583 | 6.34 / 6.42 | 830 / 26.99 | Incomplete | 1,521 |
+
+All recorded short turns generated 160 tokens. The final control hit the RAM guard on run 3; its 583-token prefill reused less of the preceding reply and is not comparable to the 61–62-token prefills. Regrading the saved responses with the expanded edge cases did not change any completed score.
+
+The memory log showed about 1,042 MiB shared near readiness for the controls and smaller fit margin, 370 MiB for the smaller microbatch, and 1,238 MiB around the start of first prefill for both MTP depths. Shared allocations alone do not prove spill; the MTP runs failed the available-RAM guard regardless.
+
+The smaller microbatch increased allocated MoE cache from **2,029 to 4,123 MiB** and cut the CUDA compute buffer from **2,764 to 979 MiB**. It lowered short-turn latency but more than doubled median cold wall time (357 s vs. 156 s in the completed control). Do not keep it on this evidence: the before-control aborted. The smaller fit margin increased the cache to **3,051 MiB** and peak dedicated memory from **9,331 to 10,353 MiB**. **Rejected:** it beat both wall-time ranges, but passed 0/3 quality tasks versus 2/3 after the change was reverted. Both MTP depths were **rejected** by the RAM guard during the first cold prefill. The fitter found no room for a MoE cache with either depth; neither reached decode. The intervening unchanged control was incomplete: its second cold response ended at 196 tokens, below the 500-token floor.
 
 ## Before/after and decisions
 
-- **Deferred: pin the context.** The logs confirm that pinning the context lets the MoE fitter proceed; with the context unset it probes before normal fitting reduces the context. A CUDA cache allocation is not proof of in-graph lookup or a speedup.
-- **Deferred: remove explicit `mmap`.** The startup A/B confirmed explicit `mmap` was kept, but omitting it also ended up using `mmap` at the available RAM. See the [build's MoE cache notes](https://github.com/ggml-org/llama.cpp/blob/b13721/docs/moe-cache.md) for the CUDA lookup restriction. A performance comparison still needs matched controls and available-RAM and pagefile-write observations; hard faults alone do not identify pagefile writes.
-- **Deferred: `cache-ram = 512`.** The binary's help gives an 8,192 MiB default. There is no isolated evidence for the lower limit; compare it with the default while switching Pi conversations to check prompt-cache reuse. Do not attribute the earlier rise from about 0.5 to 10.8 GiB of available RAM to this setting: those were snapshots of different configurations, not an A/B.
-- **Deferred: performance and final coding validation.** The historical result was a smoke test: 38 prompt tokens, 21 generated tokens, thinking off, and about 18 generated tokens/s. It was not a near-full-context benchmark. Two long coding-prompt probes on the saved settings were stopped before the first reply. In the retry, Windows had 20,561 MiB available before launch, the worker loaded at 16,384 tokens, and a 15,066-token prompt (before chat formatting) drove available RAM down to 737 MiB, below the 1,536 MiB stop threshold. The Windows page-write counter did not identify writes to the pagefile specifically. The baseline did not complete, so no timed candidate runs or final coding task followed.
-- **Provisional: CPU share 0.98 at 128K with Q8 KV and batch 8192.** It beat both controls at the same cache size and recalled both markers each time, but used substantially more RAM. Repeat the complete comparison because the controls drifted, then validate with a real coding task. The earlier batch-size comparison is still a single-run probe.
-- **Deferred: MTP draft depth.** The default depth 3 failed the shared-memory guard at 32K. Test depths 1 and 2 against the 128K candidate before keeping them.
-- **Deferred: lower-bit weight quantization.** `UD-IQ4_XS` was not downloaded or tested.
+- **Keep context pinned for these tests.** It lets the fitter proceed and preserves the 128K target; that alone does not establish a speedup.
+- **Retest first: CPU share 0.98.** The previous controls without it drifted and the candidate used much more RAM. Repeat the quality-gated comparison when the machine can sustain three valid runs per pass. The earlier batch-size result is also only a probe.
+- **Retest for multi-conversation use: `cache-ram = 512` vs. the 8,192 MiB default.** Alternate Pi conversations, check actual reuse and RAM, and hold everything else fixed. The single-conversation benchmark does not answer this.
+- **Defer load-mode tests unless headroom changes.** Omitting `load-mode` still used `mmap` on this host; pinning experts failed the RAM guard at 128K. Revisit only with more available RAM or a changed fitter/backend, not by relaxing the guard.
+- **Ask before trying another build or quant.** A newer build and `UD-IQ4_XS` remain separate untested candidates and may require downloads. Depth 3 MTP was already rejected at 32K; see the paired follow-up for the shallower depths at 128K.
 
 **Best command:** none verified.
