@@ -126,24 +126,26 @@ On this 128K candidate, one Pi session produced 136–159 token turns at 20–26
 
 ## Paired 128K follow-up
 
-The control is the current [128K preset](candidate.ini), including CPU share 0.98 and forced expert direct I/O. Test `ubatch-size = 2048`, then `fit-target = 1024`, then embedded MTP (`spec-type = draft-mtp`, `spec-draft-n-max = 1` or `2`). Each variant returns to the same control for all other settings; MTP depths are each compared with MTP off, not stacked on the microbatch or fit change. These option names are from b13721's help and [speculative decoding docs](https://github.com/ggml-org/llama.cpp/blob/b13721/docs/speculative.md).
+The control uses the [128K preset](candidate.ini) with CPU share 0.98. Launch every control and candidate with `-DirectIo` to set `LLAMA_MOE_CACHE_DIRECT_IO=1` for the test process; this is not an INI setting. Test `ubatch-size = 2048`, then `fit-target = 1024`, then embedded MTP (`spec-type = draft-mtp`, `spec-draft-n-max = 1` or `2`). Each variant returns to the same control for all other settings; MTP depths are each compared with MTP off, not stacked on the microbatch or fit change. These option names are from b13721's help and [speculative decoding docs](https://github.com/ggml-org/llama.cpp/blob/b13721/docs/speculative.md).
 
-Primary metric: cached short-turn wall time. Keep batch size 8,192, use three fresh ~112K-token synthetic inventory fixtures per pass, and cap cold and cached output at 520 and 160 tokens. Use greedy sampling and no thinking. Require 1,536 MiB available RAM, at most 256 MiB sustained shared-memory growth, and no spill at load. The fixed quality score and context checks apply to every completed pass.
+Primary metric: cached short-turn wall time. Keep batch size 8,192, use three fresh ~112K-token synthetic inventory fixtures per pass, and cap cold and cached output at 520 and 160 tokens. Use greedy sampling and no thinking. Require 1,536 MiB available RAM and at most 256 MiB sustained shared-memory growth. Separately compare loaded shared GPU memory against the controls: reject spill already present at load and do not verify a change with unexplained extra shared usage. The fixed quality score and context checks apply to every completed pass.
 
-The first unchanged control stopped on its third run at **1,533 MiB** available RAM. Its two completed cached turns were 160 tokens each: **9.50–9.99 s wall**, **3.40–3.51 s prefill** and **6.02–6.41 s generation**. Cold decode was **26.40–30.64 tok/s** over 520 tokens. These two samples validate the timing path but are not a three-run control or a full quality score.
+The first unchanged control stopped on its third run at **1,533 MiB** available RAM. Its two completed cached turns processed 62 new prompt tokens and generated 160 tokens each: **9.50–9.99 s wall**, **3.40–3.51 s prefill** and **6.02–6.41 s generation**. Cold decode was **26.40–30.64 tok/s** over 520 tokens. These two samples validate the timing path but are not a three-run control or a full quality score.
 
-| Pass | Cached wall s, median (range) | Cached prompt / generation s, median | Cold prefill / decode tok/s, median | Quality | Min RAM MiB |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| `ubatch-size = 2048` | 8.29 (7.86–8.91) | 2.91 / 5.31 | 330 / 31.41 | 0/3 | 3,338 |
-| Unchanged control | 9.83 (9.40–10.05) | 3.40 / 6.41 | 811 / 31.26 | 0/3 | 3,041 |
-| `fit-target = 1024` | 8.89 (8.70–8.90) | 3.18 / 5.64 | 859 / 32.40 | 0/3 | 3,135 |
-| Unchanged control | 9.64 (9.50–9.66) | 3.44 / 6.03 | 836 / 30.81 | 2/3 | 1,986 |
-| MTP depth 1 | — | — | — | — | 1,342 |
-| Unchanged control (incomplete) | 10.01 (one turn) | 3.56 / 6.38 | 839 / 24.49 | Incomplete | 3,732 |
-| MTP depth 2 | — | — | — | — | 1,261 |
-| Unchanged control (incomplete) | 12.84 (10.28–15.40; two turns) | 6.34 / 6.42 | 830 / 26.99 | Incomplete | 1,521 |
+| Pass | Cached wall s, median (range) | Newly processed tokens (`prompt_n`) | Cached prompt / generation s, median | Cold prefill / decode tok/s, median | Quality | Min RAM MiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `ubatch-size = 2048` | 8.29 (7.86–8.91) | 62 | 2.91 / 5.31 | 330 / 31.41 | 0/3 | 3,338 |
+| Unchanged control | 9.83 (9.40–10.05) | 62 | 3.40 / 6.41 | 811 / 31.26 | 0/3 | 3,041 |
+| `fit-target = 1024` | 8.89 (8.70–8.90) | 61–62 | 3.18 / 5.64 | 859 / 32.40 | 0/3 | 3,135 |
+| Unchanged control | 9.64 (9.50–9.66) | 61–62 | 3.44 / 6.03 | 836 / 30.81 | 2/3 | 1,986 |
+| MTP depth 1 | — | — | — | — | — | 1,342 |
+| Unchanged control (incomplete) | 10.01 (one turn) | 62 | 3.56 / 6.38 | 839 / 24.49 | Incomplete | 3,732 |
+| MTP depth 2 | — | — | — | — | — | 1,261 |
+| Unchanged control (incomplete) | 12.84 (10.28–15.40; two turns) | 62–583 | 6.34 / 6.42 | 830 / 26.99 | Incomplete | 1,521 |
 
-The final control hit the RAM guard on run 3. Its slower cached turn processed 583 prompt tokens rather than 62 because it reused less of the preceding reply, though it still reused the long input. All recorded short turns generated 160 tokens.
+All recorded short turns generated 160 tokens. The final control hit the RAM guard on run 3; its 583-token prefill reused less of the preceding reply and is not comparable to the 61–62-token prefills. Regrading the saved responses with the expanded edge cases did not change any completed score.
+
+The memory log showed about 1,042 MiB shared near readiness for the controls and smaller fit margin, 370 MiB for the smaller microbatch, and 1,238 MiB around the start of first prefill for both MTP depths. Shared allocations alone do not prove spill; the MTP runs failed the available-RAM guard regardless.
 
 The smaller microbatch increased allocated MoE cache from **2,029 to 4,123 MiB** and cut the CUDA compute buffer from **2,764 to 979 MiB**. It lowered short-turn latency but more than doubled median cold wall time (357 s vs. 156 s in the completed control). Do not keep it on this evidence: the before-control aborted. The smaller fit margin increased the cache to **3,051 MiB** and peak dedicated memory from **9,331 to 10,353 MiB**. **Rejected:** it beat both wall-time ranges, but passed 0/3 quality tasks versus 2/3 after the change was reverted. Both MTP depths were **rejected** by the RAM guard during the first cold prefill. The fitter found no room for a MoE cache with either depth; neither reached decode. The intervening unchanged control was incomplete: its second cold response ended at 196 tokens, below the 500-token floor.
 

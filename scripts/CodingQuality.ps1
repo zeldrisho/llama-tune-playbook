@@ -13,7 +13,9 @@ and four ASCII digits. Reject trailing newlines, spaces, and non-ASCII digits.
             @{ Input = 'ABC-0027'; Expected = $false }
             @{ Input = ' AB-0027'; Expected = $false }
             @{ Input = 'Ab-0027'; Expected = $false }
+            @{ Input = 'ÉB-0027'; Expected = $false }
             @{ Input = 'AB-027'; Expected = $false }
+            @{ Input = 'AB-00271'; Expected = $false }
             @{ Input = "AB-0027`n"; Expected = $false }
             @{ Input = "AB-002$([char]0x0667)"; Expected = $false }
         )
@@ -32,6 +34,8 @@ Reject all other inputs (including a trailing newline).
             @{ Input = 'west:4:5'; Expected = $false }
             @{ Input = 'West:4'; Expected = $false }
             @{ Input = 'w2:4'; Expected = $false }
+            @{ Input = 'wést:4'; Expected = $false }
+            @{ Input = "west:4$([char]0x0667)"; Expected = $false }
             @{ Input = ':4'; Expected = $false }
             @{ Input = 'west:'; Expected = $false }
             @{ Input = "west:4`n"; Expected = $false }
@@ -50,6 +54,7 @@ anywhere in the string. Keep all other characters, even existing hyphens and new
             @{ Input = '_red__blue_'; Expected = '-red-blue-' }
             @{ Input = 'red--blue'; Expected = 'red--blue' }
             @{ Input = "red`nblue"; Expected = "red`nblue" }
+            @{ Input = "red$([char]0x00A0)blue"; Expected = "red$([char]0x00A0)blue" }
             @{ Input = "___ `t"; Expected = '-' }
             @{ Input = ''; Expected = '' }
         )

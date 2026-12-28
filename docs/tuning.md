@@ -62,18 +62,25 @@ After approval, choose the [official release](https://github.com/ggml-org/llama.
 ```powershell
 $repo = 'ggml-org/llama.cpp'
 $tag = '<verified-release-tag>'
-gh release view $tag --repo $repo --json assets --jq '.assets[].name'
+$metadata = gh api "repos/$repo/releases/tags/$tag"
+if ($LASTEXITCODE) { throw "Could not read release metadata for $tag." }
+$release = $metadata | ConvertFrom-Json -ErrorAction Stop
+$release.assets | Select-Object name, digest
 
 $stage = Join-Path $env:TEMP ('llama-release-' + [guid]::NewGuid())
 $bin = '<new-install-directory>\bin'
 if (Test-Path -LiteralPath $bin) { throw 'Choose a new install directory.' }
-New-Item -ItemType Directory -Path $stage, $bin -ErrorAction Stop | Out-Null
+New-Item -ItemType Directory -Path $stage -ErrorAction Stop | Out-Null
 $assets = '<exact-server-archive.zip>', '<exact-matching-runtime-archive.zip>' # omit runtime if bundled
 foreach ($asset in $assets) {
+  $digest = ($release.assets | Where-Object name -CEQ $asset).digest
+  if ($digest -notmatch '^sha256:[0-9a-f]{64}$') { throw "No published SHA-256 digest for $asset." }
   gh release download $tag --repo $repo --pattern $asset --dir $stage
   if ($LASTEXITCODE) { throw "Download failed: $asset" }
+  $actual = (Get-FileHash -LiteralPath (Join-Path $stage $asset) -Algorithm SHA256 -ErrorAction Stop).Hash
+  if ("sha256:$actual" -ine $digest) { throw "SHA-256 mismatch for $asset." }
 }
-# Compare Get-FileHash output with published hashes, if available, before extracting.
+New-Item -ItemType Directory -Path $bin -ErrorAction Stop | Out-Null
 foreach ($asset in $assets) {
   Expand-Archive -LiteralPath (Join-Path $stage $asset) -DestinationPath $bin -ErrorAction Stop
 }
@@ -81,7 +88,7 @@ foreach ($asset in $assets) {
 & (Join-Path $bin 'llama-server.exe') --help
 ```
 
-Confirm the reported build and commit match the selected tag before loading weights.
+The snippet stops before extraction if a digest is missing or mismatched. For an older release without asset digests, verify against publisher-provided checksums before extracting. Confirm the reported build and commit match the selected tag before loading weights.
 
 ### Get the model
 
@@ -118,17 +125,25 @@ $run = @{
   MinContext = 65536 # replace with your per-slot target
   Port = 19931      # use a free local port
 }
+$followUp = @'
+Synthetic test output from the inventory sync patch:
+PASS test_empty_snapshot: 0 adapters emitted
+FAIL test_reversed_regions: expected [north/42, south/42], got [north/42, north/42]
+FAIL test_retry_preserves_input: expected state=pending after retry, got state=active
+FAIL test_last_record_kept: expected 3 records, got 2 (missing west/19)
+Write a 20-item patch review checklist using these failures. Include the two fixture
+markers, likely fault locations, and regression tests.
+'@
 .\scripts\Measure-LlamaRouter.ps1 @run -Smoke
 .\scripts\Measure-LlamaRouter.ps1 @run -PromptFile '<a1.txt>','<a2.txt>','<a3.txt>' `
-  -FollowUp 'Write a 20-item review checklist for the patch, including the two fixture markers and regression cases.' `
-  -MaxTokens 520 -ShortMaxTokens 160
+  -FollowUp $followUp -MaxTokens 520 -ShortMaxTokens 160
 ```
 
 Run the same command for the candidate, then the unchanged control, changing `Preset` and using fresh, matched prompt sets. Run each defaults/saved baseline separately first and record any load failure. `-Smoke` checks startup and context only. Check loaded `context_length` against the worker's `n_ctx_slot`. The runner requires at least 500 generated tokens for cold decode and 100–200 for the cached short turn (160 cap by default). Ask for enough output to reach those lengths. Include a representative amount of fresh material in `-FollowUp` (e.g. synthetic test output for a coding agent), held constant across settings. The runner also checks that the cold turn has negligible reuse and the short turn reuses most of the previous context. Inspect answers, not just cache-hit counts.
 
 The first three conversations each get one untimed [synthetic coding task](../scripts/CodingQuality.ps1) branching from the same cached history. The tasks patch a validator, a parser, and a replacement routine. The runner tests the returned regex against fixed cases without executing model-generated code. Each task passes only if all cases pass; malformed or truncated patches fail. Compare the completed `quality.jsonl` scores: the candidate must pass at least as many tasks as **each** control. A comparison where both controls score zero cannot establish quality parity. This small gate checks for regressions, not general coding ability.
 
-Set safety thresholds before testing. Monitor available RAM, dedicated and shared GPU memory, and paging; system page writes are not necessarily pagefile writes. The shared-memory growth guard uses the newly loaded worker as its baseline. Compare loaded and peak shared memory with the controls as well: spill already present at load can pass the growth guard. Reject spill and guard failures. The Windows runner requires English counter names and prints a private temp directory with copied settings, logs, CSV, timings and response JSON. The responses can contain sensitive content. Remove the directory when finished and do not publish it.
+Set safety thresholds before testing. Monitor available RAM, dedicated and shared GPU memory, and paging; system page writes are not necessarily pagefile writes. The runner prints loaded worker shared memory, then uses it as the growth baseline. Compare loaded and peak values with the controls; reject spill already present at load, and do not verify a change with unexplained extra shared usage. The growth guard alone cannot detect spill at load. The Windows runner requires English counter names and prints a private temp directory with copied settings, logs, CSV, timings and response JSON. The responses can contain sensitive content. Remove the directory when finished and do not publish it.
 
 ## 5. Compare results and diagnose MoE
 

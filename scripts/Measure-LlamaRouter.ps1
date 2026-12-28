@@ -232,6 +232,7 @@ try {
     Write-Host "Loaded $id at $($loaded.context_length) tokens per slot."
     $state.Loaded = $true
     $state.SharedBaseline = Measure-Headroom -RequireWorkerGpu
+    Write-Host ('Loaded worker shared GPU memory: {0:0.##} MiB.' -f ($state.SharedBaseline / 1MB))
     if ($Smoke) {
         Write-Host 'Smoke check passed after loading the model.'
         return
@@ -244,9 +245,9 @@ try {
         $body = @{ model = $id; messages = $messages; max_tokens = $MaxTokens; temperature = 0; cache_prompt = $true; chat_template_kwargs = @{ enable_thinking = [bool] $Thinking } }
         $coldResult = Invoke-Router 'v1/chat/completions' $body
         $cold = $coldResult.Data
-        Save-Turn $runNumber 'Cold' $coldResult 500 $MaxTokens
         if ($cold.timings.cache_n -gt 64) { throw 'Cold request reused more than a short common prefix.' }
         if ($cold.timings.prompt_n -lt 0.8 * $MinContext) { throw 'Cold prompt is shorter than 80% of the requested context target.' }
+        Save-Turn $runNumber 'Cold' $coldResult 500 $MaxTokens
 
         $turn = @{ role = 'assistant'; content = $cold.choices[0].message.content }
         if ($cold.choices[0].message.reasoning_content) { $turn.reasoning_content = $cold.choices[0].message.reasoning_content }
@@ -254,9 +255,9 @@ try {
         $body.messages = $history + @(@{ role = 'user'; content = $FollowUp })
         $body.max_tokens = $ShortMaxTokens
         $shortResult = Invoke-Router 'v1/chat/completions' $body
-        Save-Turn $runNumber 'FollowUp' $shortResult 100 $ShortMaxTokens
         $short = $shortResult.Data.timings
         if ($short.cache_n -lt 0.8 * $cold.timings.prompt_n) { throw 'Follow-up did not reuse most of the previous context.' }
+        Save-Turn $runNumber 'FollowUp' $shortResult 100 $ShortMaxTokens
         Write-Host ("Run {0}: {1:N1} prefill tok/s, {2:N1} long-decode tok/s; cached {3} tokens at {4:N1} tok/s in {5:N2}s wall ({6:N2}s prompt, {7:N2}s generation)" -f
             $runNumber, $cold.timings.prompt_per_second, $cold.timings.predicted_per_second, $short.predicted_n, $short.predicted_per_second,
             $shortResult.Seconds, ($short.prompt_ms / 1000), ($short.predicted_ms / 1000))
