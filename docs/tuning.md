@@ -4,101 +4,11 @@ This procedure starts with your installed build and model, not another machine's
 
 ## 1. Inspect, then research
 
-Before starting a server or benchmarking, read the active model's preset section and latest worker startup log. Compare requested settings with actual allocations:
-
-```powershell
-Select-String -Path '<preset.ini>' -Pattern '^\s*(\[|.*(?:ctx-size|parallel|batch-size|fit-target|moe-cache|load-mode|spec-type)\s*=)'
-Select-String -Path '<worker.log>' -Pattern 'n_ctx_slot|n_ubatch|n_batch|compute buffer|fit.target|MoE cache|draft'
-```
-
-List suspects, not fixes: clipped slot context, a large compute buffer crowding out expert cache, large fit headroom, or extra draft buffers. For example, the [128K RTX 3060 profile](../profiles/qwen4-rtx-3060/README.md#agent-session-reference) logged about 2,030 MiB of MoE cache, a 2,892 MiB compute buffer (batch and microbatch 8,192), and a 2,048 MiB fit margin on llama.cpp b13721. That suggests testing microbatch and fit margin separately, not assuming that either should be smaller.
-
-Record the OS, backend, GPU model and dedicated VRAM, CPU, installed and available RAM, and where the weights are stored. Record how you normally launch llama.cpp, including its arguments, preset, environment, client, and port. Pick the minimum per-slot context and the workload metric you care about, such as generation throughput or total cold-turn latency.
-
-### llama.cpp build
-
-Read `--version` and `--help` from the actual server executable. Derive the candidate release tag from the printed build number; verify that its commit matches the printed hash. If it is a fork or a custom build, use the actual upstream/fork commit or tag instead of assuming a match.
-
-```powershell
-& "<binary-folder>\llama-server.exe" --version
-& "<binary-folder>\llama-server.exe" --help
-
-$upstream = 'repos/ggml-org/llama.cpp'
-$tag = '<verified-build-tag-or-commit>'
-gh api "$upstream/commits/$tag" --jq .sha
-$path = 'tools/server/README.md'
-gh api -H 'Accept: application/vnd.github.raw+json' "${upstream}/contents/${path}?ref=$tag"
-gh api "${upstream}/releases?per_page=20" --jq '.[] | [.tag_name,.published_at,.prerelease] | @tsv'
-$newTag = '<newer-tag-with-a-compatible-build>'
-gh api "$upstream/compare/$tag...$newTag" --jq '.commits[] | .commit.message | split("\n")[0]'
-```
-
-Repeat the Contents API call for relevant docs and source at that ref: model implementation, fitting/cache code, backend kernels, or server context handling. Open the relevant issues and PRs, check whether their commits are in the installed build, and record what a newer release might fix for this architecture, backend, and workload. Release lists include prerelease builds; `releases/latest` alone can miss them. An upgrade is a separate candidate, not a change to make mid-comparison.
-
-### Model and community reports
-
-Use the exact Hugging Face repository and pin the revision before downloading. Read the model card, file tree, and issue/discussion follow-ups. API listings can be paginated; follow `Link` headers if the files or discussions you need aren't in the first page.
-
-```powershell
-$repo = '<owner/model-repository>'
-$hf = "https://huggingface.co/api/models/$repo"
-Invoke-RestMethod $hf | Select-Object id,sha,cardData
-Invoke-RestMethod "$hf/tree/main?recursive=true" | Select-Object path,size,type
-(Invoke-RestMethod "$hf/discussions").discussions | Select-Object num,title,createdAt
-```
-
-Record available quants and the sizes of every shard you plan to use. Identify included or separate n-gram/embedding tables, MTP or draft models, and multimodal projectors (`mmproj`). Note the minimum known engine version or support commit and any reported issues with the quant, cache, or backend; mark unknown requirements rather than guessing.
-
-Search model discussions, llama.cpp discussions/issues/PRs, and relevant blog posts or reviews. Open the sources and record the link, date, hardware, build, quant, allocated context, actual prompt depth, and claimed speed when available. Missing fields stay marked unknown. A claimed speed is a hypothesis, not a result for your machine.
+Follow the [inspection and research checklist](setup.md#inspect-the-current-setup) to record your build, allocations, hardware, and workload. Choose a minimum per-slot context and a primary metric before testing.
 
 ## 2. Set up the binary and model
 
-For the Windows runner, check `pwsh --version` (7.4+) and `nvidia-smi`. See the [PowerShell install guide](https://learn.microsoft.com/en-us/powershell/scripting/install/installing-powershell-on-windows) and [GitHub CLI](https://cli.github.com/) if those tools are missing. Python is not required for the runner. Reuse the existing build and weights when possible and ask before any downloads.
-
-### Install llama.cpp into a fresh `bin/`
-
-After approval, choose the [official release](https://github.com/ggml-org/llama.cpp/releases) tag and matching Windows architecture and backend. For CUDA, use a release supported by your NVIDIA driver. If the release splits the CUDA runtime into a separate archive, match its CUDA version and architecture. Do not overwrite a live install. Use GitHub CLI or download the same assets manually from the release.
-
-```powershell
-$repo = 'ggml-org/llama.cpp'
-$tag = '<verified-release-tag>'
-$metadata = gh api "repos/$repo/releases/tags/$tag"
-if ($LASTEXITCODE) { throw "Could not read release metadata for $tag." }
-$release = $metadata | ConvertFrom-Json -ErrorAction Stop
-$release.assets | Select-Object name, digest
-
-$stage = Join-Path $env:TEMP ('llama-release-' + [guid]::NewGuid())
-$bin = '<new-install-directory>\bin'
-if (Test-Path -LiteralPath $bin) { throw 'Choose a new install directory.' }
-New-Item -ItemType Directory -Path $stage -ErrorAction Stop | Out-Null
-$assets = '<exact-server-archive.zip>', '<exact-matching-runtime-archive.zip>' # omit runtime if bundled
-foreach ($asset in $assets) {
-  $digest = ($release.assets | Where-Object name -CEQ $asset).digest
-  if ($digest -notmatch '^sha256:[0-9a-f]{64}$') { throw "No published SHA-256 digest for $asset." }
-  gh release download $tag --repo $repo --pattern $asset --dir $stage
-  if ($LASTEXITCODE) { throw "Download failed: $asset" }
-  $actual = (Get-FileHash -LiteralPath (Join-Path $stage $asset) -Algorithm SHA256 -ErrorAction Stop).Hash
-  if ("sha256:$actual" -ine $digest) { throw "SHA-256 mismatch for $asset." }
-}
-New-Item -ItemType Directory -Path $bin -ErrorAction Stop | Out-Null
-foreach ($asset in $assets) {
-  Expand-Archive -LiteralPath (Join-Path $stage $asset) -DestinationPath $bin -ErrorAction Stop
-}
-& (Join-Path $bin 'llama-server.exe') --version
-& (Join-Path $bin 'llama-server.exe') --help
-```
-
-The snippet stops before extraction if a digest is missing or mismatched. For an older release without asset digests, verify against publisher-provided checksums before extracting. Confirm the reported build and commit match the selected tag before loading weights.
-
-### Get the model
-
-If the model isn't cached, choose the exact quant and fetch its required shards from the pinned revision, not just its first file. Optional sidecars should only be downloaded when that feature is part of the experiment. With the Hugging Face CLI, you can download the quant directory when the tree confirms that layout:
-
-```powershell
-hf download '<owner/model-repository>' --revision '<revision>' --include '<quant-directory>/*' --local-dir '<model-directory>'
-```
-
-Check filenames, sizes and, when available, checksums against the source. For a split GGUF, keep the shard names and layout intact and point llama.cpp at the first shard.
+Reuse the verified build and cached weights where possible. The [setup guide](setup.md#set-up-the-binary-and-model) covers Windows prerequisites, installing into a fresh `bin/`, and [getting the model](setup.md#get-the-model) without starting a server.
 
 ## 3. Make isolated presets
 
@@ -118,8 +28,11 @@ Choose the primary metric ahead of time: e.g. cached short-turn wall time for ag
 ### When to use the bundled executables
 
 - `llama-bench.exe`: screen prefill and decode throughput before spending time on paired server runs. `llama-batched-bench.exe`: screen throughput across parallel sequences. Use the installed build's `--help`; neither measures an agent's cached HTTP turns or checks coding quality.
-- `llama-cli.exe`: sanity-check text generation. `llama-tokenize.exe`: size prompt fixtures. `llama-server.exe`: run the actual cached-chat comparison through the PowerShell runner below.
-- `llama-gguf-split.exe`, `llama-imatrix.exe`, and `llama-quantize.exe` prepare GGUFs; `llama-perplexity.exe` evaluates perplexity, not coding-task success. `llama-mtmd-cli.exe` and `llama-tts.exe` are for multimodal and speech workflows, not this text benchmark.
+- `llama-fit-params.exe` (or `llama.exe fit-params`): print suggested arguments for the available device memory. Check the suggested context size against your target, then verify the loaded per-slot context in the router smoke test.
+- `llama-cli.exe`: sanity-check interactive generation. `llama-completion.exe` (or `llama.exe completion`): run a one-shot text completion without an HTTP server. `llama-tokenize.exe`: size prompt fixtures. `llama-server.exe`: run the actual cached-chat comparison through the PowerShell runner below.
+- `llama-results.exe`: save numerical model outputs and rerun with `--check` to compare them after a build or backend change. This checks numerical consistency, not coding-task success.
+- `llama-gguf-split.exe` splits or merges GGUF model shards. `llama-imatrix.exe` computes importance data from calibration text and writes a sidecar (by default `imatrix.gguf`), not a model. `llama-quantize.exe` creates the quantized model GGUF and can use that sidecar via `--imatrix`.
+- `llama-perplexity.exe` evaluates perplexity, not coding-task success. `llama-mtmd-cli.exe` and `llama-tts.exe` are for multimodal and speech workflows, not this text benchmark.
 
 Use Windows PowerShell 7.4+ (`pwsh.exe`). From WSL, use a checkout on the Windows filesystem and invoke the script by its native path. A symlink to a Windows checkout is fine: from the repo root, `wslpath -w "$(pwd -P)"` resolves the native path instead of a WSL network share. A checkout in the live config directory must not track binaries in `bin/`, live `models.user.ini`, models, or logs.
 
@@ -187,6 +100,8 @@ The upstream tuner is optional, not a prerequisite for the paired tests. b13721 
 With permission, obtain `scripts/moe-cache-tune.py` from the same ref using the Contents API. Read it and that tag's MoE cache notes before running. It starts several single-model servers and replays short-prompt routing traces; results rank candidates, not long-context winners. Use an interpreter matching the server OS, an explicit local first shard, and the same context, backend, expert placement, load mode, and thread settings. The exact arguments below are illustrative; verify them in your build. Use a new private output directory. Monitor RAM and GPU headroom throughout calibration and abort only processes you started if they exceed the guard. Do not assume the tuner's `--max-mib` bounds VRAM during its calibration runs; inspect that version's sizing logic. If native Python or safe monitoring is unavailable, defer or use a guarded PowerShell harness for measurements and replay the traces separately rather than driving a Windows executable from WSL Python.
 
 ```powershell
+$upstream = 'repos/ggml-org/llama.cpp'
+$tag = '<verified-build-tag-or-commit>'
 $path = 'scripts/moe-cache-tune.py' # upstream path, not a file in this repo
 $tool = Join-Path $env:TEMP 'moe-cache-tune.py'
 gh api -H 'Accept: application/vnd.github.raw+json' "${upstream}/contents/${path}?ref=$tag" | Set-Content $tool
