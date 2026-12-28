@@ -10,7 +10,8 @@ param(
     [int] $Port = 19931,
     [int] $MinAvailableMiB = 1536,
     [int] $MaxSharedGrowthMiB = 256,
-    [int] $MaxTokens = 160,
+    [ValidateRange(500, 2147483647)] [int] $MaxTokens = 520,
+    [ValidateRange(100, 200)] [int] $ShortMaxTokens = 160,
     [int] $TimeoutSeconds = 300,
     [int] $LoadTimeoutSeconds = 900,
     [switch] $DirectIo,
@@ -20,12 +21,13 @@ param(
 
 $ErrorActionPreference = 'Stop'
 if (!$IsWindows) { throw 'Run this with Windows pwsh.exe, including when invoking it from WSL.' }
-if ($Port -lt 1024 -or $Port -gt 65535 -or $MinContext -lt 1 -or $MinAvailableMiB -lt 1 -or $MaxSharedGrowthMiB -lt 1 -or $MaxTokens -lt 1 -or $TimeoutSeconds -lt 1 -or $LoadTimeoutSeconds -lt 1) {
+if ($Port -lt 1024 -or $Port -gt 65535 -or $MinContext -lt 1 -or $MinAvailableMiB -lt 1 -or $MaxSharedGrowthMiB -lt 1 -or $TimeoutSeconds -lt 1 -or $LoadTimeoutSeconds -lt 1) {
     throw 'Invalid port, context, memory limit, or timeout.'
 }
 $prompts = @()
 if (!$Smoke) {
-    if ($PromptFile.Count -lt 3) { throw 'Supply at least three distinct cold prompt files.' }
+    . (Join-Path $PSScriptRoot 'CodingQuality.ps1')
+    if ($PromptFile.Count -lt $qualityTasks.Count) { throw "Supply at least $($qualityTasks.Count) distinct cold prompt files." }
     if ([string]::IsNullOrWhiteSpace($FollowUp)) { throw 'Supply a FollowUp prompt.' }
     $prompts = @($PromptFile | ForEach-Object { Get-Content -LiteralPath $_ -Raw })
     $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
@@ -186,6 +188,22 @@ function Invoke-Router([string] $Route, [hashtable] $Body) {
     }
 }
 
+function Save-Turn($Run, $Phase, $Result, $MinimumTokens, $MaximumTokens) {
+    $data = $Result.Data
+    $t = $data.timings
+    $data | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath (Join-Path $root.FullName "$Phase-$Run.json")
+    if (!$t -or $null -eq $t.cache_n -or !$data.choices[0].message.content -or
+        $t.predicted_n -lt $MinimumTokens -or $t.predicted_n -gt $MaximumTokens -or
+        $t.prompt_n -le 0 -or $t.prompt_ms -le 0 -or $t.predicted_ms -le 0) {
+        throw "$Phase run $Run has missing timing data, empty output, or a token count outside $MinimumTokens-$MaximumTokens."
+    }
+    [pscustomobject] @{
+        Run = $Run; Phase = $Phase; Seconds = $Result.Seconds
+        PromptSeconds = $t.prompt_ms / 1000; GenerationSeconds = $t.predicted_ms / 1000
+        Timings = $t
+    } | ConvertTo-Json -Depth 6 -Compress | Add-Content -LiteralPath (Join-Path $root.FullName 'timings.jsonl')
+}
+
 try {
     $null = Get-Counter -Counter $counterPaths
     $server = Start-Process @start
@@ -219,31 +237,46 @@ try {
         return
     }
 
+    $passed = 0
     for ($i = 0; $i -lt $prompts.Count; $i++) {
+        $runNumber = $i + 1
         $messages = @(@{ role = 'user'; content = $prompts[$i] })
         $body = @{ model = $id; messages = $messages; max_tokens = $MaxTokens; temperature = 0; cache_prompt = $true; chat_template_kwargs = @{ enable_thinking = [bool] $Thinking } }
         $coldResult = Invoke-Router 'v1/chat/completions' $body
         $cold = $coldResult.Data
-        $coldSeconds = $coldResult.Seconds
-        if (!$cold.timings -or !$cold.choices[0].message.content) { throw 'No timing data or decoded response was returned.' }
-        if ([int] $cold.timings.cache_n -gt 64) { throw 'Cold request reused more than a short common prefix.' }
+        Save-Turn $runNumber 'Cold' $coldResult 500 $MaxTokens
+        if ($cold.timings.cache_n -gt 64) { throw 'Cold request reused more than a short common prefix.' }
         if ($cold.timings.prompt_n -lt 0.8 * $MinContext) { throw 'Cold prompt is shorter than 80% of the requested context target.' }
-        $cold | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath (Join-Path $root.FullName "cold-$($i + 1).json")
-        [pscustomobject] @{ Run = $i + 1; Phase = 'Cold'; Seconds = $coldSeconds; Timings = $cold.timings } |
-            ConvertTo-Json -Depth 6 -Compress | Add-Content -LiteralPath (Join-Path $root.FullName 'timings.jsonl')
 
         $turn = @{ role = 'assistant'; content = $cold.choices[0].message.content }
         if ($cold.choices[0].message.reasoning_content) { $turn.reasoning_content = $cold.choices[0].message.reasoning_content }
-        $body.messages = $messages + @($turn, @{ role = 'user'; content = $FollowUp })
-        $followResult = Invoke-Router 'v1/chat/completions' $body
-        $follow = $followResult.Data
-        $followSeconds = $followResult.Seconds
-        $follow | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath (Join-Path $root.FullName "follow-$($i + 1).json")
-        [pscustomobject] @{ Run = $i + 1; Phase = 'FollowUp'; Seconds = $followSeconds; Timings = $follow.timings } |
-            ConvertTo-Json -Depth 6 -Compress | Add-Content -LiteralPath (Join-Path $root.FullName 'timings.jsonl')
-        if (!$follow.timings -or $follow.timings.cache_n -lt 0.8 * $cold.timings.prompt_n) { throw 'Follow-up did not reuse most of the previous context.' }
-        Write-Host ("Run {0}: {1:N1} prompt tok/s, {2:N1} generation tok/s, {3:N2}s cached follow-up" -f ($i + 1), $cold.timings.prompt_per_second, $cold.timings.predicted_per_second, $followSeconds)
+        $history = $messages + @($turn)
+        $body.messages = $history + @(@{ role = 'user'; content = $FollowUp })
+        $body.max_tokens = $ShortMaxTokens
+        $shortResult = Invoke-Router 'v1/chat/completions' $body
+        Save-Turn $runNumber 'FollowUp' $shortResult 100 $ShortMaxTokens
+        $short = $shortResult.Data.timings
+        if ($short.cache_n -lt 0.8 * $cold.timings.prompt_n) { throw 'Follow-up did not reuse most of the previous context.' }
+        Write-Host ("Run {0}: {1:N1} prefill tok/s, {2:N1} long-decode tok/s; cached {3} tokens at {4:N1} tok/s in {5:N2}s wall ({6:N2}s prompt, {7:N2}s generation)" -f
+            $runNumber, $cold.timings.prompt_per_second, $cold.timings.predicted_per_second, $short.predicted_n, $short.predicted_per_second,
+            $shortResult.Seconds, ($short.prompt_ms / 1000), ($short.predicted_ms / 1000))
+
+        if ($i -lt $qualityTasks.Count) {
+            $task = $qualityTasks[$i]
+            # Branch from the same history, but don't count quality requests in performance metrics.
+            $body.messages = $history + @(@{ role = 'user'; content = $task.Prompt + "`nReturn only the corrected .NET regex pattern (no quotes, code fences or explanation). Use syntax supported by RegexOptions.NonBacktracking." })
+            $body.max_tokens = 160
+            $quality = (Invoke-Router 'v1/chat/completions' $body).Data
+            $quality | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath (Join-Path $root.FullName "quality-$runNumber.json")
+            if (!$quality.timings -or $quality.timings.cache_n -lt 0.8 * $cold.timings.prompt_n) { throw 'Quality task did not reuse most of the previous context.' }
+            $ok = $quality.choices[0].finish_reason -eq 'stop' -and (Test-CodingPatch $task ([string] $quality.choices[0].message.content).Trim())
+            if ($ok) { $passed++ }
+            [pscustomobject] @{ Task = $task.Id; Passed = $ok } | ConvertTo-Json -Compress |
+                Add-Content -LiteralPath (Join-Path $root.FullName 'quality.jsonl')
+            Write-Host "Quality $($task.Id): $ok"
+        }
     }
+    Write-Host "Quality score: $passed/$($qualityTasks.Count)"
 } finally {
     $client.Dispose()
     # Capture any worker not yet sampled, but only while the original router is alive.

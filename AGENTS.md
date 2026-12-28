@@ -8,7 +8,7 @@ Follow [the tuning procedure](docs/tuning.md). The Windows benchmark runner is `
 
 - Research the installed build, model, and community reports before tuning. Use the binary's `--help` and source at its tag, not another setup's flags.
 - Ask before downloading binaries, models, or tools, changing live settings, or committing a profile. Use an isolated router, a copied preset, and a free loopback port. Never stop a server you did not start or rely on the server under test to run the agent.
-- Use fresh, comparable prompts, at least three runs per configuration, and an unchanged control before and after each candidate. Change one setting at a time. Reject insufficient context, shared-GPU-memory spill, and broken output; verify a real task before recommending a winner.
+- Use fresh, comparable prompts, at least three runs per configuration, and an unchanged control before and after each candidate. Change one setting at a time. Reject insufficient context, shared-GPU-memory spill, and broken output; require the fixed coding quality gate and a win beyond control spread before recommending a winner.
 
 ## Local Validation
 
