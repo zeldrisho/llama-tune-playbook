@@ -1,10 +1,16 @@
 # llama.cpp tuning playbook
 
-Benchmark llama.cpp on your hardware and workload without changing your live setup. The runner targets Windows with CUDA; the [tuning procedure](docs/tuning.md) also covers manual testing on other hosts.
+Find out which llama.cpp settings improve performance for your model, hardware, and workload without changing your live setup. Compare prompt processing, generation speed, and cached follow-up latency while checking that the model still meets your context and output quality requirements.
 
-- **Run it yourself:** follow the [tuning procedure](docs/tuning.md), from choosing a build and model to validating a candidate and connecting Pi.
-- **Use an agent:** “Follow the tuning procedure for my hardware, model, and workload. Ask before downloads, live changes, or publishing my profile.”
-- **See an example:** [Qwen4 on an RTX 3060](profiles/qwen4-rtx-3060/README.md) records results and their limits, not a portable preset.
+## Get started
+
+Follow the [tuning guide](docs/tuning.md) to set up an isolated server, measure a baseline, and test one change at a time. The automated runner targets Windows with CUDA; you can follow the same procedure manually on other hosts.
+
+If you're working with an agent, point it to the guide and tell it your model, hardware, and workload. Ask it to get your approval before downloading assets, changing live settings, or publishing results.
+
+## Example results
+
+The [Qwen4 on RTX 3060 profile](profiles/qwen4-rtx-3060/README.md) shows what worked on one machine and where the evidence fell short. Use it to plan tests, not as a preset to copy.
 
 ## License
 
