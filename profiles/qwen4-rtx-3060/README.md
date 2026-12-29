@@ -1,6 +1,6 @@
 # Qwen4 on an RTX 3060
 
-**Short-task result, 2026-12-30:** With an 8 GiB host expert cache, median time to a correct answer was **16.29 s** at **28.24 tok/s** decode. The 6 GiB controls took **19.70 s** and **18.71 s**, and the 8 GiB pass kept at least **8,738 MiB** of Windows RAM available. This supports the larger cache for short coding tasks, not near-full 128K work.
+**Short-task result, 2026-12-30:** With an 8 GiB host expert cache, median time to a correct answer was **16.29 s** at **28.24 tok/s** decode. The 6 GiB controls took **19.70 s** and **18.71 s**, and the 8 GiB pass kept at least **8,738 MiB** of Windows RAM available. This supports the larger cache for short coding tasks, not near-full 128K work. The deployed preset uses **6 GiB** to leave more Windows commit headroom.
 
 ## Setup
 
@@ -42,6 +42,13 @@ Single read-only repo reviews at reasoning `high` used the [guarded client workf
 
 Completed turns reached about 42K occupied tokens at most. The 8 GiB cache has not completed a long-review or near-full 128K validation. Community speeds for other quantizations, drafts, or reasoning modes do not predict this workload.
 
-## Deployment
+## Live deployment
 
-The 8 GiB preset was applied locally after the short-task screen. An isolated smoke test of the installed build and preset confirmed the 131,072-token slot, direct I/O inherited from the Windows user environment, CPU share 0, and the pinned host allocation. This was a startup check, not a full acceptance test. Keep a matching binary and preset backup. Prefer 6 GiB if day-to-day RAM headroom matters more than short-task latency; retest at comparable prompt depth before calling either setting verified for long work.
+After a smoke test, the normal shortcut loaded a 131,072-token slot at CPU share 0. The live checks below are snapshots, not matched speed or memory measurements.
+
+| Host cache | Visible turn decode | Available RAM | Windows commit headroom |
+| --- | ---: | ---: | ---: |
+| 8 GiB | 26.58 tok/s (428 output tokens) | 8.96 GiB | 0.83 GiB |
+| 6 GiB | 28.09 tok/s (1,306 output tokens) | 10.39 GiB | ~2.45 GiB |
+
+Pagefile usage was about 188 MiB at both snapshots. Low commit headroom did not mean the machine was out of physical RAM or paging heavily. The different turn lengths and cache histories do not overturn the matched short-task speed result. The local preset was switched to 6 GiB for the extra commit headroom; the example matches it. Keep a binary and preset backup and monitor both memory limits on long tasks.
