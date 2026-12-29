@@ -1,7 +1,7 @@
 Third-party notice: scripts/moe-cache-tune.py
 
-Unmodified from llama.cpp b13721:
-https://github.com/ggml-org/llama.cpp/blob/9835ebd03ce75497e8c6ab04397d1ef4a5c47ebe/scripts/moe-cache-tune.py
+This copy matches llama.cpp b13802 byte for byte:
+https://github.com/ggml-org/llama.cpp/blob/cf8334daa97a30a5ec5bae9c16469afbf5999e58/scripts/moe-cache-tune.py
 
 MIT License
 

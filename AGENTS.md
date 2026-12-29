@@ -16,7 +16,7 @@ Match the surrounding code: four-space indentation and `Verb-Noun` names for Pow
 
 ## Safe Local Configuration
 
-Check the installed binary’s `--help` and its tagged source before choosing flags. Use a copied preset, an isolated offline router, and a free loopback port; never stop a server you did not start or run your agent on the router under test. Ask before downloading assets, changing live settings, or committing a profile. Keep binaries, weights, live presets, secrets, private paths, prompts, and raw logs out of Git.
+Check the installed binary’s `--help` and its tagged source before choosing flags. Use a copied preset, an isolated offline router, and a free loopback port. Never stop a server you did not start. Keep the agent supervising the benchmark on a separate backend from the client under test. Ask before downloading assets, changing live settings, or committing a profile. Keep binaries, weights, live presets, secrets, private paths, prompts, and raw logs out of Git.
 
 ## Commits and Pull Requests
 

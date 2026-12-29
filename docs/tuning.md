@@ -19,22 +19,15 @@ Back up the live settings, but don't edit them yet. Make a minimal defaults pres
 model = <absolute-native-path-to-first-gguf-shard>
 ```
 
-Use the verified build's preset documentation and `--help` to choose options. In the candidate, pin per-slot context appropriately and change one setting relative to a control that meets the target. Use absolute native paths inside the preset because the runner copies it to a temp directory. Use a free loopback port and don't stop or benchmark on the live router. If the agent itself uses llama.cpp, switch it to a different backend before testing.
+Use the verified build's preset documentation and `--help` to choose options. Start from a control that meets the context target and change one setting in the candidate. Use absolute native paths because the runner copies the preset to a temp directory. Use a free loopback port, leave the live router alone, and keep the agent supervising the benchmark on a separate backend.
 
 ## 4. Prepare prompts and measure
 
 Choose the primary metric ahead of time: e.g. cached short-turn wall time for agent work, or long generation throughput for bulk output. Prepare at least three different but comparable plain-text prompts **per** control/candidate pass. Model real work: for a coding workload, use a small public or synthetic project, a reproducible defect, and comparable generated source around it. Put any unique run marker early so the prompts share only a short prefix. Size them near the target (the runner requires at least 80%) with room for output, chat-template overhead, and a follow-up. Verify actual token counts after the server applies its chat template. Keep sampling, output budget, reasoning, and background activity consistent. Don't warm up on a measured prompt.
 
-### When to use the bundled executables
+Use `llama-tokenize.exe` to estimate prompt size or `llama-bench.exe` to screen raw prefill and decode. Neither measures cached HTTP turns, so use the router runner for the comparison.
 
-- `llama-bench.exe`: screen prefill and decode throughput before spending time on paired server runs. `llama-batched-bench.exe`: screen throughput across parallel sequences. Use the installed build's `--help`; neither measures an agent's cached HTTP turns or checks coding quality.
-- `llama-fit-params.exe` (or `llama.exe fit-params`): print suggested arguments for the available device memory. Check the suggested context size against your target, then verify the loaded per-slot context in the router smoke test.
-- `llama-cli.exe`: sanity-check interactive generation. `llama-completion.exe` (or `llama.exe completion`): run a one-shot text completion without an HTTP server. `llama-tokenize.exe`: size prompt fixtures. `llama-server.exe`: run the actual cached-chat comparison through the PowerShell runner below.
-- `llama-results.exe`: save numerical model outputs and rerun with `--check` to compare them after a build or backend change. This checks numerical consistency, not coding-task success.
-- `llama-gguf-split.exe` splits or merges GGUF model shards. `llama-imatrix.exe` computes importance data from calibration text and writes a sidecar (by default `imatrix.gguf`), not a model. `llama-quantize.exe` creates the quantized model GGUF and can use that sidecar via `--imatrix`.
-- `llama-perplexity.exe` evaluates perplexity, not coding-task success. `llama-mtmd-cli.exe` and `llama-tts.exe` are for multimodal and speech workflows, not this text benchmark.
-
-Use Windows PowerShell 7.4+ (`pwsh.exe`). From WSL, use a checkout on the Windows filesystem and invoke the script by its native path. A symlink to a Windows checkout is fine: from the repo root, `wslpath -w "$(pwd -P)"` resolves the native path instead of a WSL network share. A checkout in the live config directory must not track binaries in `bin/`, live `models.user.ini`, models, or logs.
+Use Windows PowerShell 7.4+ (`pwsh.exe`). From WSL, use a checkout on the Windows filesystem and invoke the script by its native path. From the repo root, `wslpath -w "$(pwd -P)"` resolves a checkout reached through a symlink.
 
 ```powershell
 $run = @{
@@ -54,15 +47,24 @@ Write a 20-item patch review checklist using these failures. Include the two fix
 markers, likely fault locations, and regression tests.
 '@
 .\scripts\Measure-LlamaRouter.ps1 @run -Smoke
-.\scripts\Measure-LlamaRouter.ps1 @run -PromptFile '<a1.txt>','<a2.txt>','<a3.txt>' `
-  -FollowUp $followUp -MaxTokens 520 -ShortMaxTokens 160
+.\scripts\Measure-LlamaRouter.ps1 @run -PromptFile '<a1.txt>','<a2.txt>','<a3.txt>' -FollowUp $followUp
 ```
 
-Run the same command for the candidate, then the unchanged control, changing `Preset` and using fresh, matched prompt sets. Run each defaults/saved baseline separately first and record any load failure. `-Smoke` checks startup and context only. Check loaded `context_length` against the worker's `n_ctx_slot`. The runner requires at least 500 generated tokens for cold decode and 100–200 for the cached short turn (160 cap by default). Ask for enough output to reach those lengths. Include a representative amount of fresh material in `-FollowUp` (e.g. synthetic test output for a coding agent), held constant across settings. The runner also checks that the cold turn has negligible reuse and the short turn reuses most of the previous context. Inspect answers, not just cache-hit counts.
+Measure the unchanged control before and after the candidate, using fresh, matched prompts for each pass. Record load failures separately. `-Smoke` only checks startup and context; compare loaded `context_length` with the worker's `n_ctx_slot`. Ask for enough output to reach **at least 500 cold tokens and 100 cached tokens**. The default caps are 520 and 160 respectively. Keep `-FollowUp` fixed, with a representative amount of fresh material. Check answer quality and that the cold turn reused little while the follow-up reused most of the previous context.
 
 The first three conversations each get one untimed [synthetic coding task](../scripts/CodingQuality.ps1) branching from the same cached history. The tasks patch a validator, a parser, and a replacement routine. The runner tests the returned regex against fixed cases without executing model-generated code. Each task passes only if all cases pass; malformed or truncated patches fail. Compare the completed `quality.jsonl` scores: the candidate must pass at least as many tasks as **each** control. A comparison where both controls score zero cannot establish quality parity. This small gate checks for regressions, not general coding ability.
 
 Set safety thresholds before testing. Monitor available RAM, dedicated and shared GPU memory, and paging; system page writes are not necessarily pagefile writes. The runner prints loaded worker shared memory, then uses it as the growth baseline. Compare loaded and peak values with the controls; reject spill already present at load, and do not verify a change with unexplained extra shared usage. The growth guard alone cannot detect spill at load. The Windows runner requires English counter names and prints a private temp directory with copied settings, logs, CSV, timings and response JSON. The responses can contain sensitive content. Remove the directory when finished and do not publish it.
+
+### Monitor an external client
+
+For a Pi or other agent workload, start the same isolated router with `-Monitor` instead of supplying prompt files. Wait for the client endpoint message or `ready.json` in the printed private run directory; it contains the loopback URL, loaded model ID, context, and shared GPU baseline. Point only the client under test at that endpoint. Set thinking and sampling in the client: monitor mode does not submit prompts or score answers.
+
+```powershell
+.\scripts\Measure-LlamaRouter.ps1 @run -Monitor
+```
+
+When the client finishes, create `stop` from a second shell: `New-Item -ItemType File -Path '<private-run-directory>\stop'`. A guard violation or the `-MonitorTimeoutSeconds` deadline (900 seconds by default) also stops the router. Use `-MaxLoadedSharedMiB` for a justified startup ceiling, accounting for intentional pinned allocations; the growth guard still uses the loaded baseline. Client runs supplement the paired quality-gated benchmark.
 
 ## 5. Compare results and diagnose MoE
 
@@ -93,23 +95,18 @@ Show-Spread 'Cached generation seconds' $follow.GenerationSeconds
 
 Call a change verified only if its entire range on the primary metric beats both control ranges, it passes the quality gate, and it meets the context and memory guards. If controls drift, repeat rather than picking a favorable baseline. Compare short-turn wall times at similar output lengths. Report generated and newly processed token counts so extra work from cache misses is visible. Wall time is client-observed; the server's prompt and generation times exclude overhead such as request handling.
 
-For a MoE model that doesn't fit in VRAM, read the worker log on every run. A count of offloaded layers doesn't tell you where expert weights live. Record the effective load mode and host buffer, whether expert direct I/O was used, whether the log confirms lookup inside the graph, actual GPU cache size, CPU share, generation/batch threads, and fit margin. Expert direct I/O is not the same as model load mode. Pinned experts may be faster but can consume most of system RAM. Verify the same-tag docs before toggling either; make environmental changes for the test process only and measure one change at a time.
+For MoE offload, verify the worker's actual load mode, pinned or pageable host buffers, GPU and host expert cache sizes, CPU share, direct I/O, in-graph lookup, threads, and fit margin. Expert direct I/O is separate from model load mode. Pinned buffers can account for shared GPU memory without device-memory spill, but still consume system RAM. Use same-tag docs, process-local environment overrides, and one change at a time.
 
-The upstream tuner is optional, not a prerequisite for the paired tests. b13721 uses only Python's standard library. Use native Windows Python when launching a Windows server; no uv or pip packages are required. If you already use uv, `uv python find --no-python-downloads` finds an installed interpreter to use in place of `python` below. Ask before installing Python or downloading the tuner.
+### Optional MoE calibration
 
-With permission, obtain `scripts/moe-cache-tune.py` from the same ref using the Contents API. Read it and that tag's MoE cache notes before running. It starts several single-model servers and replays short-prompt routing traces; results rank candidates, not long-context winners. Use an interpreter matching the server OS, an explicit local first shard, and the same context, backend, expert placement, load mode, and thread settings. The exact arguments below are illustrative; verify them in your build. Use a new private output directory. Monitor RAM and GPU headroom throughout calibration and abort only processes you started if they exceed the guard. Do not assume the tuner's `--max-mib` bounds VRAM during its calibration runs; inspect that version's sizing logic. If native Python or safe monitoring is unavailable, defer or use a guarded PowerShell harness for measurements and replay the traces separately rather than driving a Windows executable from WSL Python.
+The [vendored tuner](../scripts/moe-cache-tune.py) uses Python's standard library. Use native Windows Python for a Windows server. Check the [pinned source](../NOTICE) against your build; if it differs, ask before fetching the matching script.
 
 ```powershell
-$upstream = 'repos/ggml-org/llama.cpp'
-$tag = '<verified-build-tag-or-commit>'
-$path = 'scripts/moe-cache-tune.py' # upstream path, not a file in this repo
-$tool = Join-Path $env:TEMP 'moe-cache-tune.py'
-gh api -H 'Accept: application/vnd.github.raw+json' "${upstream}/contents/${path}?ref=$tag" | Set-Content $tool
-python $tool --out '<private-calibration-directory>' -- '<binary-folder>\llama-server.exe' `
+python .\scripts\moe-cache-tune.py --out '<private-calibration-directory>' -- '<binary-folder>\llama-server.exe' `
   -m '<first-gguf-shard>' -c 65536 -cmoe -lm mmap --offline
 ```
 
-Record the exact calibration setup, raw speeds as summary numbers, and whether the fit was accepted. Re-test the proposed share or cache size independently without tracing, using near-full prompts. Never publish trace files as results.
+Adapt the command to your build, context, backend, and expert placement. The tuner ranks GPU expert-cache sizes and CPU shares from short traces; it does not sweep host-tier size or validate long agent turns. Its `--max-mib` does not cap every calibration allocation. Guard RAM and GPU memory externally, keep traces private, and retest the recommendation without tracing on the actual workload. Defer if you cannot monitor it safely.
 
 ## 6. Validate and apply
 
