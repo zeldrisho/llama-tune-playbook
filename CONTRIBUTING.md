@@ -7,7 +7,7 @@ Keep binaries, model weights, live presets, secrets, private paths, benchmark pr
 ## Validate your changes
 
 - **Documentation:** Check changed links and run `git diff --check` before submitting any change.
-- **Runner changes:** On Windows with PowerShell 7.4+ and a compatible CUDA build, [define `$run`](docs/tuning.md#4-prepare-prompts-and-measure) and run `.\scripts\Measure-LlamaRouter.ps1 @run -Smoke` from the repository root. This checks startup and loaded context. Say if you couldn't run it on compatible hardware.
+- **Runner changes:** On Windows with PowerShell 7.4+ and CUDA, [define `$run`](docs/tuning.md#4-prepare-prompts-and-measure) and run `.\scripts\Measure-LlamaRouter.ps1 @run -Smoke` from the repository root. For changes to `-Monitor`, also verify readiness, client access, and cleanup after stop or timeout. Say if compatible hardware was unavailable.
 - **Tuning changes:** Change one setting at a time. Use fresh, matched prompts and at least three trials per configuration, with the unchanged control measured before and after the candidate. Reject results with insufficient context, shared GPU memory spill, or broken output. Recommend a change only if it passes the fixed coding-quality gate and the gain exceeds control drift.
 
 ## Commits and pull requests

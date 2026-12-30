@@ -7,11 +7,11 @@ Use this guide to verify your build, model, and hardware before running the [tun
 Before starting a server or benchmarking, read the active model's preset section and latest worker startup log. Compare requested settings with actual allocations:
 
 ```powershell
-Select-String -Path '<preset.ini>' -Pattern '^\s*(\[|.*(?:ctx-size|parallel|batch-size|fit-target|moe-cache|load-mode|spec-type)\s*=)'
-Select-String -Path '<worker.log>' -Pattern 'n_ctx_slot|n_ubatch|n_batch|compute buffer|fit.target|MoE cache|draft'
+Select-String -Path '<preset.ini>' -Pattern '^\s*(\[|(?:ctx-size|parallel|u?batch-size|fit-target|moe-cache-[\w-]+|load-mode|spec-type)\s*=)'
+Select-String -Path '<worker.log>' -Pattern 'n_ctx_slot|n_ubatch|n_batch|compute buffer|fit.target|MoE (host )?cache|direct I/O|draft'
 ```
 
-List suspects, not fixes: clipped slot context, a large compute buffer crowding out expert cache, large fit headroom, or extra draft buffers. For example, the [128K RTX 3060 profile](../profiles/qwen4-rtx-3060/README.md#agent-session-reference) logged about 2,030 MiB of MoE cache, a 2,892 MiB compute buffer (batch and microbatch 8,192), and a 2,048 MiB fit margin on llama.cpp b13721. That suggests testing microbatch and fit margin separately, not assuming that either should be smaller.
+List suspects before picking fixes: clipped slot context, compute buffers crowding out the GPU expert cache, low host RAM, or extra draft buffers. Distinguish the GPU expert cache from any pinned host cache; both may show up in memory counters.
 
 Record the OS, backend, GPU model and dedicated VRAM, CPU, installed and available RAM, and where the weights are stored. Record how you normally launch llama.cpp, including its arguments, preset, environment, client, and port. Pick the minimum per-slot context and the workload metric you care about, such as generation throughput or total cold-turn latency.
 
@@ -93,21 +93,14 @@ The snippet stops before extraction if a digest is missing or mismatched. For an
 
 ### Get the model
 
-Reuse the exact quant from the pinned snapshot in the default Hugging Face cache. If the files are already there, skip the download and use the cached GGUF directly. If required files are missing, ask before running llama.cpp's download-only command. Use `$bin` from the install step, or set it to the absolute path of the verified existing `bin` directory. Set `$firstFile` to the repository-relative GGUF path from the pinned tree (the first shard for a split model).
+Reuse the exact quant from the pinned Hugging Face snapshot. If any files are missing, ask before downloading them. Use a revision selector documented by your installed `llama.exe download --help` if available. Otherwise use the [Hugging Face CLI](https://huggingface.co/docs/huggingface_hub/en/guides/cli#download-a-specific-revision), if installed, to fetch only the required files at `$revision`:
 
 ```powershell
-$firstFile = '<repo-relative-gguf-path>'
-$modelPath = @(& (Join-Path $bin 'llama.exe') download -hf $modelRepo -hff $firstFile --no-mmproj)
-if ($LASTEXITCODE -ne 0) { throw 'Model download failed.' }
-$snapshot = '[\\/]snapshots[\\/]' + [regex]::Escape($revision) + '[\\/]'
-if ($modelPath.Count -ne 1 -or $modelPath[0] -notmatch $snapshot) {
-  throw 'The selected file is not in the pinned snapshot. Do not benchmark it.'
-}
-$modelPath[0]
+$requiredFiles = '<first-shard-path>', '<second-shard-path>' # list every required shard
+hf download $modelRepo @requiredFiles --revision $revision
+if ($LASTEXITCODE -ne 0) { throw 'Pinned model download failed.' }
 ```
 
-This downloads without starting a server. `-hff` selects the exact file and `--no-mmproj` skips the optional vision projector. Add `--offline` to check the cache without contacting Hugging Face.
-
-This version of `llama.exe download` has no `--revision` flag. Online `-hf` resolves a branch head, so it can fetch a newer snapshot; the check above rejects that path. If the pinned snapshot is unavailable, stop rather than substituting a different revision. Verify every required shard against the pinned tree and set `model` in the benchmark preset to the absolute native path of the GGUF (the first shard for a split model) in that snapshot.
+Use repository-relative paths from the pinned tree. Do not fall back to online `llama.exe download -hf` without a revision selector: it can resolve a different snapshot. Verify the snapshot revision and every required shard, then set `model` to the absolute native path to the first GGUF shard. If you cannot obtain the pinned snapshot, stop rather than substituting another revision.
 
 Next, [make isolated presets and measure](tuning.md#3-make-isolated-presets).

@@ -10,13 +10,16 @@ param(
     [int] $Port = 19931,
     [int] $MinAvailableMiB = 1536,
     [int] $MaxSharedGrowthMiB = 256,
+    [ValidateRange(0, 2147483647)] [Nullable[int]] $MaxLoadedSharedMiB,
     [ValidateRange(500, 2147483647)] [int] $MaxTokens = 520,
     [ValidateRange(100, 200)] [int] $ShortMaxTokens = 160,
     [int] $TimeoutSeconds = 300,
     [int] $LoadTimeoutSeconds = 900,
+    [ValidateRange(1, 86400)] [int] $MonitorTimeoutSeconds = 900,
     [switch] $DirectIo,
     [switch] $Thinking,
-    [switch] $Smoke
+    [switch] $Smoke,
+    [switch] $Monitor
 )
 
 $ErrorActionPreference = 'Stop'
@@ -24,8 +27,9 @@ if (!$IsWindows) { throw 'Run this with Windows pwsh.exe, including when invokin
 if ($Port -lt 1024 -or $Port -gt 65535 -or $MinContext -lt 1 -or $MinAvailableMiB -lt 1 -or $MaxSharedGrowthMiB -lt 1 -or $TimeoutSeconds -lt 1 -or $LoadTimeoutSeconds -lt 1) {
     throw 'Invalid port, context, memory limit, or timeout.'
 }
+if ($Smoke -and $Monitor) { throw 'Use either -Smoke or -Monitor, not both.' }
 $prompts = @()
-if (!$Smoke) {
+if (!$Smoke -and !$Monitor) {
     . (Join-Path $PSScriptRoot 'CodingQuality.ps1')
     if ($PromptFile.Count -lt $qualityTasks.Count) { throw "Supply at least $($qualityTasks.Count) distinct cold prompt files." }
     if ([string]::IsNullOrWhiteSpace($FollowUp)) { throw 'Supply a FollowUp prompt.' }
@@ -96,6 +100,7 @@ $client = [Net.Http.HttpClient]::new()
 $client.BaseAddress = [uri] "http://127.0.0.1:$Port/"
 $client.Timeout = [timespan]::FromSeconds($TimeoutSeconds)
 $server = $null
+$ready = $null
 $state = @{ SharedBaseline = $null; SharedHigh = 0; Loaded = $false }
 $workers = [Collections.Generic.Dictionary[int, Diagnostics.Process]]::new()
 $counterPaths = '\Memory\Available MBytes', '\Memory\Page Writes/sec', '\GPU Process Memory(*)\Shared Usage', '\GPU Process Memory(*)\Dedicated Usage'
@@ -236,8 +241,36 @@ try {
     $state.Loaded = $true
     $state.SharedBaseline = Measure-Headroom -RequireWorkerGpu
     Write-Host ('Loaded worker shared GPU memory: {0:0.##} MiB.' -f ($state.SharedBaseline / 1MB))
+    if ($null -ne $MaxLoadedSharedMiB -and $state.SharedBaseline -gt $MaxLoadedSharedMiB * 1MB) {
+        throw "Loaded worker shared GPU memory exceeds $MaxLoadedSharedMiB MiB."
+    }
     if ($Smoke) {
         Write-Host 'Smoke check passed after loading the model.'
+        return
+    }
+    if ($Monitor) {
+        $ready = Join-Path $root.FullName 'ready.json'
+        $pendingReady = "$ready.tmp"
+        $stop = Join-Path $root.FullName 'stop'
+        $apiBase = [uri]::new($client.BaseAddress, 'v1').AbsoluteUri
+        [pscustomobject] @{
+            BaseUrl = $apiBase
+            Model = $id
+            Context = [int] $loaded.context_length
+            LoadedSharedMiB = $state.SharedBaseline / 1MB
+        } | ConvertTo-Json | Set-Content -LiteralPath $pendingReady
+        # Publish readiness only after the startup and loaded-memory checks pass.
+        Move-Item -LiteralPath $pendingReady -Destination $ready
+        Write-Host "Client endpoint: $apiBase (model $id). Create '$stop' to stop monitoring."
+        $watch = [Diagnostics.Stopwatch]::StartNew()
+        while (!(Test-Path -LiteralPath $stop -PathType Leaf)) {
+            if ($server.HasExited) { throw 'Test router exited; inspect the private logs.' }
+            if ($watch.Elapsed.TotalSeconds -ge $MonitorTimeoutSeconds) { throw 'Client monitoring timed out.' }
+            $null = Measure-Headroom -RequireWorkerGpu
+            Start-Sleep -Milliseconds 100
+        }
+        $null = Measure-Headroom -RequireWorkerGpu
+        Write-Host 'Client monitoring finished.'
         return
     }
 
@@ -284,6 +317,7 @@ try {
     }
     Write-Host "Quality score: $passed/$($qualityTasks.Count)"
 } finally {
+    if ($Monitor -and $ready) { Remove-Item -LiteralPath $ready -ErrorAction SilentlyContinue }
     $client.Dispose()
     # Capture any worker not yet sampled, but only while the original router is alive.
     try { $null = Get-TestWorkers } catch { Write-Warning "Worker discovery during cleanup failed: $($_.Exception.Message)" }
