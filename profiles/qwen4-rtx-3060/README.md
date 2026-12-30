@@ -1,19 +1,19 @@
 # Qwen4 on an RTX 3060
 
-**Short-task result, 2026-12-30:** With an 8 GiB host expert cache, median time to a correct answer was **16.29 s** at **28.24 tok/s** decode. The 6 GiB controls took **19.70 s** and **18.71 s**, and the 8 GiB pass kept at least **8,738 MiB** of Windows RAM available. This supports the larger cache for short coding tasks, not near-full 128K work. The deployed preset uses **6 GiB** to leave more Windows commit headroom.
+**Provisional short-task result, 2026-12-30:** With an 8 GiB host expert cache, median time to a correct answer was **16.29 s** at **28.24 tok/s** decode. The 6 GiB controls took **19.70 s** and **18.71 s**, and the 8 GiB pass kept at least **8,738 MiB** of Windows RAM available. This supports the larger cache for short coding tasks, not near-full 128K work. The deployed preset uses **6 GiB** to leave more Windows commit headroom. It has not passed the fixed coding-quality gate.
 
 ## Setup
 
 - **Hardware:** RTX 3060 (12 GiB VRAM), Core i5-12400F, 32 GB RAM, NVMe SSD.
 - **Software:** Windows, llama.cpp [b13802](https://github.com/ggml-org/llama.cpp/releases/tag/b13802) (`cf8334daa`), Windows x64 CUDA 13.5 package, PowerShell 7.6.11.
 - **Model:** `unsloth/Qwen4-35B-A3B-GGUF`, `UD-Q4_K_M`, [revision `3260a77`](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/tree/3260a77d6f04ad2a5b227b1915b6a1d148140fad). The core and Engram shards are 23,664,328,800 and 11,520,258,240 bytes. Both were already cached. No vision projector or speculative draft was loaded.
-- **Preset:** Copy [`candidate.ini`](candidate.ini) and replace the model path with the absolute Windows path to the first shard. All passes used one 131,072-token slot, Q8 KV, batch and microbatch 8,192, `mmap`, and effective CPU share `0` (omitted). The fitter logged a 2,028.50 MiB CUDA expert cache and six generation and batch threads. Expert direct I/O was verified in the worker log (`LLAMA_MOE_CACHE_DIRECT_IO=1`).
+- **Preset:** Copy [`candidate.ini`](candidate.ini), set `model` to the absolute Windows path to the first shard, and pass `-DirectIo` to `Measure-LlamaRouter.ps1` for each run. That sets `LLAMA_MOE_CACHE_DIRECT_IO=1` for the test router; the INI does not set it. All passes used one 131,072-token slot, Q8 KV, batch and microbatch 8,192, `mmap`, and effective CPU share `0` (omitted). The fitter logged a 2,028.50 MiB CUDA expert cache and six generation and batch threads. Verify direct I/O in the worker log.
 
 The [host tier](https://github.com/ggml-org/llama.cpp/pull/33248) caches experts in host RAM before GPU uploads. It is separate from CPU computation of misses and from Engram lazy reads, which the worker enables automatically for the large Engram tensor. Set `moe-cache-host-mib` explicitly when comparing sizes; omitting it lets the fitter choose a host tier. The no-host-cache control sets it to `0` explicitly.
 
 ## Short coding tasks
 
-Each pass sent three fresh, matched Python code-tracing tasks over HTTP, with reasoning `high`, greedy sampling, and exact checks of the final arrays. Only the requested host cache size changed within each comparison. The runner required at least 1,536 MiB available RAM and allowed at most 256 MiB of sustained shared-memory growth over the loaded baseline. All passes met both guards.
+Use the [guarded client workflow](../../docs/tuning.md#monitor-an-external-client) to start a fresh router per pass, changing only the requested host cache size. A separate HTTP client posted three fresh, matched Python code-tracing tasks per pass to `/v1/chat/completions`; the runner's built-in workload did not produce these tables. The tasks traced a keyed filter, a queue, and a counter update, with fresh inputs for each pass. Requests used `temperature: 0`, `cache_prompt: false`, and reasoning `high`. The client timed each non-streaming request to the complete response (120 s timeout) and checked that the stopped response contained the exact expected array. All passes met the 1,536 MiB RAM and 256 MiB shared-memory growth guards.
 
 | Comparison | Pass | Correct | Correct-answer time, median (range) | Decode, median | Minimum available RAM |
 | --- | --- | ---: | ---: | ---: | ---: |
@@ -42,9 +42,14 @@ Single read-only repo reviews at reasoning `high` used the [guarded client workf
 
 Completed turns reached about 42K occupied tokens at most. The 8 GiB cache has not completed a long-review or near-full 128K validation. Community speeds for other quantizations, drafts, or reasoning modes do not predict this workload.
 
+## Historical rejected settings
+
+- **CPU share:** Nonzero shares were not re-tested on b13802. On b13721, `0.98` reached 30.31 tok/s versus 10.59 and 11.65 tok/s at share `0` on a different near-full 128K workload. The controls drifted, RAM fell to 2,504 MiB, and there was no fixed coding-quality gate in that comparison. Retest nonzero shares only with Windows commit monitored alongside RAM and GPU memory.
+- **Fit margin and MTP:** On b13721, `fit-target = 1024` scored **0/3** on the fixed quality tasks versus **2/3** in the after-control. MTP depths 1 and 2 hit the RAM guard during the first 128K prefill and never reached decode. These are not b13802 results.
+
 ## Live deployment
 
-After a smoke test, the normal shortcut loaded a 131,072-token slot at CPU share 0. The live checks below are snapshots, not matched speed or memory measurements.
+After a smoke test, the normal shortcut loaded a 131,072-token slot at CPU share 0. The live checks below are snapshots, not matched speed or memory measurements. Other applications were open, so the system-wide RAM and commit readings include their usage.
 
 | Host cache | Visible turn decode | Available RAM | Windows commit headroom |
 | --- | ---: | ---: | ---: |

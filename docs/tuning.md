@@ -50,7 +50,7 @@ markers, likely fault locations, and regression tests.
 .\scripts\Measure-LlamaRouter.ps1 @run -PromptFile '<a1.txt>','<a2.txt>','<a3.txt>' -FollowUp $followUp
 ```
 
-Measure the unchanged control before and after the candidate, using fresh, matched prompts for each pass. Record load failures separately. `-Smoke` only checks startup and context; compare loaded `context_length` with the worker's `n_ctx_slot`. Ask for enough output to reach **at least 500 cold tokens and 100 cached tokens**. The default caps are 520 and 160 respectively. Keep `-FollowUp` fixed, with a representative amount of fresh material. Check answer quality and that the cold turn reused little while the follow-up reused most of the previous context.
+Measure the unchanged control before and after the candidate, using fresh, matched prompts for each pass. Record load failures separately. `-Smoke` checks startup, the context floor, available RAM, valid worker GPU counters, and `-MaxLoadedSharedMiB` if supplied; it does not send a workload. Ask for enough output to reach **at least 500 cold tokens and 100 cached tokens**. The default caps are 520 and 160 respectively. Keep `-FollowUp` fixed, with a representative amount of fresh material. Check answer quality and that the cold turn reused little while the follow-up reused most of the previous context.
 
 The first three conversations each get one untimed [synthetic coding task](../scripts/CodingQuality.ps1) branching from the same cached history. The tasks patch a validator, a parser, and a replacement routine. The runner tests the returned regex against fixed cases without executing model-generated code. Each task passes only if all cases pass; malformed or truncated patches fail. Compare the completed `quality.jsonl` scores: the candidate must pass at least as many tasks as **each** control. A comparison where both controls score zero cannot establish quality parity. This small gate checks for regressions, not general coding ability.
 
@@ -60,7 +60,7 @@ The runner uses loaded worker shared memory as its growth baseline. Compare load
 
 ### Monitor an external client
 
-For a Pi or other agent workload, start the same isolated router with `-Monitor` instead of supplying prompt files. Wait for the client endpoint message or `ready.json` in the printed private run directory; it contains the loopback URL, loaded model ID, context, and shared GPU baseline. Point only the client under test at that endpoint. Set thinking and sampling in the client: monitor mode does not submit prompts or score answers.
+For a Pi or other agent workload, start the same isolated router with `-Monitor` instead of supplying prompt files. Wait for the client endpoint message or `ready.json` in the printed private run directory; it contains the OpenAI-compatible loopback base URL ending in `/v1`, loaded model ID, context, and shared GPU baseline. Point only the client under test at that endpoint. For a router client that asks for the server root rather than the API base, omit `/v1`. Set thinking and sampling in the client: monitor mode does not submit prompts or score answers.
 
 ```powershell
 .\scripts\Measure-LlamaRouter.ps1 @run -Monitor
@@ -105,10 +105,12 @@ The [vendored tuner](../scripts/moe-cache-tune.py) uses Python's standard librar
 
 ```powershell
 python .\scripts\moe-cache-tune.py --out '<private-calibration-directory>' -- '<binary-folder>\llama-server.exe' `
-  -m '<first-gguf-shard>' -c 65536 -cmoe -lm mmap --offline
+  -m '<first-gguf-shard>' -c 65536 -cmoe -lm mmap --moe-cache-host-mib '<host-tier-MiB>' --offline
 ```
 
-Adapt the command to your build, context, backend, and expert placement. The tuner ranks GPU expert-cache sizes and CPU shares from short traces; it does not sweep host-tier size or validate long agent turns. Its `--max-mib` does not cap every calibration allocation. Guard RAM and GPU memory externally, keep traces private, and retest the recommendation without tracing on the actual workload. Defer if you cannot monitor it safely.
+Use the same explicit host-tier size as the workload (`0` to disable) on builds whose `--help` lists the option. Adapt the remaining flags to your build, context, backend, and expert placement. The tuner ranks GPU expert-cache sizes and CPU shares from short traces; it does not sweep host-tier size or validate long agent turns.
+
+Use a fresh, disposable output directory outside the checkout for each calibration, especially when arguments, the executable, weights, or environment change. The vendored script can delete existing files if the command changes or reuse stale results if only the effective settings change. Keep notes elsewhere. `--max-mib` limits the replay sweep, not live allocations; don't pass values below 64 MiB. Guard RAM and GPU memory externally and enforce a startup deadline. If a draft model causes repeated device-memory reports, verify cache room independently instead of relying on the tuner’s estimate. Discard runs that fail to shut down cleanly, lack final cache statistics, or report a rejected fit. Keep traces private and retest without tracing on the actual workload.
 
 ## 6. Validate and apply
 

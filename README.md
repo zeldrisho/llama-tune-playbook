@@ -23,7 +23,7 @@ The automated runner targets **Windows with CUDA and PowerShell 7.4+**. You can 
 
 ## Example results
 
-In the [Qwen4 on RTX 3060 profile](profiles/qwen4-rtx-3060/README.md), an 8 GiB host expert cache cut median short-task answer time to **16.29 s** from **18.71–19.70 s** in the 6 GiB controls. These were short prompts in a 128K slot, not a near-full context benchmark.
+In the [Qwen4 on RTX 3060 profile](profiles/qwen4-rtx-3060/README.md), median short-task **time to a correct answer** was **16.29 s** at 8 GiB (3/3 correct) and **19.70 s** and **18.71 s** in the two 6 GiB controls (3/3 and 2/3). The incorrect answer is excluded from timing. These were short prompts in a 128K slot, not a near-full context benchmark.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for validation and profile submissions.
 

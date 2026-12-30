@@ -5,5 +5,6 @@
 /models/
 /model-context-presets.ini
 /models.user.ini
+/moe-cache-tune/
 *.gguf
 *.log

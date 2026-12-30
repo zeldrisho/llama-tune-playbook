@@ -93,21 +93,14 @@ The snippet stops before extraction if a digest is missing or mismatched. For an
 
 ### Get the model
 
-Reuse the exact quant from the pinned snapshot in the default Hugging Face cache. If the files are already there, skip the download and use the cached GGUF directly. If required files are missing, ask before running llama.cpp's download-only command. Use `$bin` from the install step, or set it to the absolute path of the verified existing `bin` directory. Set `$firstFile` to the repository-relative GGUF path from the pinned tree (the first shard for a split model).
+Reuse the exact quant from the pinned Hugging Face snapshot. If any files are missing, ask before downloading them. Use a revision selector documented by your installed `llama.exe download --help` if available. Otherwise use the [Hugging Face CLI](https://huggingface.co/docs/huggingface_hub/en/guides/cli#download-a-specific-revision), if installed, to fetch only the required files at `$revision`:
 
 ```powershell
-$firstFile = '<repo-relative-gguf-path>'
-$modelPath = @(& (Join-Path $bin 'llama.exe') download -hf $modelRepo -hff $firstFile --no-mmproj)
-if ($LASTEXITCODE -ne 0) { throw 'Model download failed.' }
-$snapshot = '[\\/]snapshots[\\/]' + [regex]::Escape($revision) + '[\\/]'
-if ($modelPath.Count -ne 1 -or $modelPath[0] -notmatch $snapshot) {
-  throw 'The selected file is not in the pinned snapshot. Do not benchmark it.'
-}
-$modelPath[0]
+$requiredFiles = '<first-shard-path>', '<second-shard-path>' # list every required shard
+hf download $modelRepo @requiredFiles --revision $revision
+if ($LASTEXITCODE -ne 0) { throw 'Pinned model download failed.' }
 ```
 
-This downloads without starting a server. `-hff` selects the exact file and `--no-mmproj` skips the optional vision projector. Add `--offline` to check the cache without contacting Hugging Face.
-
-Check `llama.exe download --help` for revision support. Without a revision selector, online `-hf` resolves a branch head and can fetch a newer snapshot; the check above rejects that path. If the pinned snapshot is unavailable, stop rather than substituting a different revision. Verify every required shard against the pinned tree and set `model` in the benchmark preset to the absolute native path of the GGUF (the first shard for a split model) in that snapshot.
+Use repository-relative paths from the pinned tree. Do not fall back to online `llama.exe download -hf` without a revision selector: it can resolve a different snapshot. Verify the snapshot revision and every required shard, then set `model` to the absolute native path to the first GGUF shard. If you cannot obtain the pinned snapshot, stop rather than substituting another revision.
 
 Next, [make isolated presets and measure](tuning.md#3-make-isolated-presets).

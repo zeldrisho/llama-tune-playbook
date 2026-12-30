@@ -252,15 +252,16 @@ try {
         $ready = Join-Path $root.FullName 'ready.json'
         $pendingReady = "$ready.tmp"
         $stop = Join-Path $root.FullName 'stop'
+        $apiBase = [uri]::new($client.BaseAddress, 'v1').AbsoluteUri
         [pscustomobject] @{
-            BaseUrl = $client.BaseAddress.AbsoluteUri.TrimEnd('/')
+            BaseUrl = $apiBase
             Model = $id
             Context = [int] $loaded.context_length
             LoadedSharedMiB = $state.SharedBaseline / 1MB
         } | ConvertTo-Json | Set-Content -LiteralPath $pendingReady
         # Publish readiness only after the startup and loaded-memory checks pass.
         Move-Item -LiteralPath $pendingReady -Destination $ready
-        Write-Host "Client endpoint: $($client.BaseAddress) (model $id). Create '$stop' to stop monitoring."
+        Write-Host "Client endpoint: $apiBase (model $id). Create '$stop' to stop monitoring."
         $watch = [Diagnostics.Stopwatch]::StartNew()
         while (!(Test-Path -LiteralPath $stop -PathType Leaf)) {
             if ($server.HasExited) { throw 'Test router exited; inspect the private logs.' }
