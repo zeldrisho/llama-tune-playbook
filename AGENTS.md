@@ -2,7 +2,7 @@
 
 ## Project Structure
 
-This repository is a llama.cpp tuning playbook, not the llama.cpp source tree. Start with [docs/tuning.md](docs/tuning.md). `scripts/Measure-LlamaRouter.ps1` measures one router configuration per invocation; `scripts/CodingQuality.ps1` defines fixed coding tasks and their checks. Keep published measurements and example INI files in hardware-specific directories such as `profiles/qwen4-rtx-3060/`.
+This repository is a llama.cpp tuning playbook, not the llama.cpp source tree. Start with [docs/tuning.md](docs/tuning.md). `scripts/Measure-LlamaRouter.ps1` measures one router configuration per invocation; `scripts/CodingQuality.ps1` defines fixed coding tasks and their checks. Keep published measurements and example INI files in model directories such as `benchmarks/qwen4-35b-a3b/`, and document the hardware in each profile.
 
 ## Local Development and Testing
 

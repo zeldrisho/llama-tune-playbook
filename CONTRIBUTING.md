@@ -1,6 +1,6 @@
 # Contributing
 
-Start with the [tuning guide](docs/tuning.md). Contributions can improve the procedure, fix the benchmark scripts, or document a hardware-specific result. Put results and example presets in `profiles/`, and record the exact build, hardware, model, and workload. Keep community reports separate from your own measurements.
+Start with the [tuning guide](docs/tuning.md). Contributions can improve the procedure, fix the benchmark scripts, or document a hardware-specific result. Put results and example presets in `benchmarks/`, and record the exact build, hardware, model, and workload. Keep community reports separate from your own measurements.
 
 Keep binaries, model weights, live presets, secrets, private paths, benchmark prompts, and raw logs out of Git. Ask before downloading assets, changing live settings, or committing a profile.
 

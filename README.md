@@ -19,11 +19,11 @@ The automated runner targets **Windows with CUDA and PowerShell 7.4+**. You can 
 | [`scripts/Measure-LlamaRouter.ps1`](scripts/Measure-LlamaRouter.ps1) | Measure cold and cached turns, or monitor a client under RAM and GPU guards. |
 | [`scripts/CodingQuality.ps1`](scripts/CodingQuality.ps1) | Define the fixed coding tasks and their checks. |
 | [`scripts/moe-cache-tune.py`](scripts/moe-cache-tune.py) | Optional upstream calibration for the GPU expert cache and CPU share. |
-| [`profiles/`](profiles/) | Hardware-specific results and example presets. |
+| [`benchmarks/`](benchmarks/) | Hardware-specific results and example presets. |
 
 ## Example results
 
-In the [Qwen4 on RTX 3060 profile](profiles/qwen4-rtx-3060/README.md), median short-task **time to a correct answer** was **16.29 s** at 8 GiB (3/3 correct) and **19.70 s** and **18.71 s** in the two 6 GiB controls (3/3 and 2/3). The incorrect answer is excluded from timing. These were short prompts in a 128K slot, not a near-full context benchmark.
+In the [Qwen4 on RTX 3060 profile](benchmarks/qwen4-35b-a3b/README.md), median short-task **time to a correct answer** was **16.29 s** at 8 GiB (3/3 correct) and **19.70 s** and **18.71 s** in the two 6 GiB controls (3/3 and 2/3). The incorrect answer is excluded from timing. These were short prompts in a 128K slot, not a near-full context benchmark.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for validation and profile submissions.
 
